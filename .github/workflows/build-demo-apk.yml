@@ -1,4 +1,4 @@
-# WMM 0.5.39
+# WMM 0.5.40
 name: Build WMM APK
 
 on:
@@ -95,7 +95,7 @@ jobs:
         run: flutter test test/widget_test.dart
 
       - name: Build release APK ARM64
-        run: flutter build apk --release --target-platform android-arm64 --build-name 0.5.39 --build-number 89
+        run: flutter build apk --release --target-platform android-arm64 --build-name 0.5.40 --build-number 90
 
       - name: Rename APK
         run: cp build/app/outputs/flutter-apk/app-release.apk WMM.apk
@@ -109,9 +109,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v0.5.39"
-          TITLE="WMM 0.5.39"
-          NOTES="WMM 0.5.39: podgląd planu partii i zdjęcie produktu w szczegółach Planisty z WM 1.1.6. Odhaczanie operacji pozostaje łączne."
+          TAG="v0.5.40"
+          TITLE="WMM 0.5.40"
+          NOTES="WMM 0.5.40: odhaczanie operacji osobno dla każdej partii (z WM 1.2.0)."
           for attempt in 1 2 3; do
             echo "Publikacja release - próba $attempt/3"
             if gh release view "$TAG" >/dev/null 2>&1; then

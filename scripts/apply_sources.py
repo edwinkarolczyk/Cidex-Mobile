@@ -54,12 +54,14 @@ API_REPLACEMENT = """  Future<List<Map<String, dynamic>>> orders() async {
     required String semiproductCode,
     required String operation,
     required String baseRevision,
+    int? partNumber,
   }) async {
     if (baseRevision.trim().isEmpty) {
       throw ApiException('Odśwież zlecenie przed odhaczeniem operacji.');
     }
     final path =
         '/api/v1/planista/orders/${Uri.encodeComponent(orderId)}'
+        '${partNumber == null ? "" : "/parts/$partNumber"}'
         '/semiproducts/${Uri.encodeComponent(semiproductCode)}'
         '/operations/${Uri.encodeComponent(operation)}';
     final payload = await postJson(

@@ -39,6 +39,54 @@ class _PartsTestApi extends WmApi {
   Future<Map<String, dynamic>> orderDetail(String id) async => _partsFixture;
 }
 
+class _BatchWriteTestApi extends WmApi {
+  _BatchWriteTestApi() : super(const ApiConfig(baseUrl: 'http://localhost:8765', token: 'test'));
+
+  final writes = <int?>[];
+
+  @override
+  Future<Map<String, dynamic>> orderDetail(String id) async => {
+    ..._partsFixture,
+    'wmm_odhaczanie_partii': true,
+    'wmm_revision': 'rev-test',
+    'wmm_partie': [
+      for (final index in [1, 2])
+        {
+          'numer': index, 'ilosc': 400,
+          'polprodukty': {
+            'P1': {
+              'potrzeba': 400, 'z_magazynu': 0, 'do_wykonania': 400,
+              'operacje': [
+                {
+                  'nazwa': 'Cięcie', 'do_wykonania': 400,
+                  'wykonano': writes.contains(index) ? 400 : 0,
+                  'wykonana': writes.contains(index),
+                  'dostepna': !writes.contains(index),
+                },
+              ],
+            },
+          },
+        },
+    ],
+  };
+
+  @override
+  Future<Map<String, dynamic>> completePlanistaOperation({
+    required String orderId,
+    required String semiproductCode,
+    required String operation,
+    required String baseRevision,
+    int? partNumber,
+  }) async {
+    expect(orderId, '0052');
+    expect(semiproductCode, 'P1');
+    expect(operation, 'Cięcie');
+    expect(baseRevision, 'rev-test');
+    writes.add(partNumber);
+    return orderDetail(orderId);
+  }
+}
+
 void main() {
   test('WMM ma klienta WM i formularz dodawania zlecenia', () {
     const config = ApiConfig(baseUrl: 'http://10.0.2.2:8765', token: 'ABC123');
@@ -384,6 +432,38 @@ void main() {
     expect(find.text('Partia 2/2: 400 szt.'), findsOneWidget);
     expect(find.byType(CheckboxListTile), findsNothing);
     expect(find.text('Ilość: 800'), findsNothing);
+  });
+
+  testWidgets('WMM odhacza operację tylko w wybranej partii', (tester) async {
+    final api = _BatchWriteTestApi();
+    await tester.pumpWidget(MaterialApp(
+      home: PlanistaOrderScreen(api: api, initial: _partsFixture),
+    ));
+    await tester.pumpAndSettle();
+    final checkbox = find.byType(CheckboxListTile);
+    final picker = find.byKey(const ValueKey('wmm_part_picker'));
+    expect(tester.widget<CheckboxListTile>(checkbox).onChanged, isNull);
+
+    Future<void> choose(int number) async {
+      await tester.ensureVisible(picker);
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Partia $number/2 · 400 szt.').last);
+      await tester.pumpAndSettle();
+    }
+
+    await choose(2);
+    expect(tester.widget<CheckboxListTile>(checkbox).onChanged, isNotNull);
+    await tester.ensureVisible(checkbox);
+    await tester.tap(checkbox);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Partia 2 · Oznaczyć'), findsOneWidget);
+    await tester.tap(find.text('ODHACZ'));
+    await tester.pumpAndSettle();
+    expect(api.writes, [2]);
+    expect(tester.widget<CheckboxListTile>(checkbox).value, true);
+    await choose(1);
+    expect(tester.widget<CheckboxListTile>(checkbox).value, false);
   });
 
   test('WMM 0.5.38 rozróżnia stan sesji po powrocie z tła', () {

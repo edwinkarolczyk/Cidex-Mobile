@@ -1170,7 +1170,10 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
     Map<String, dynamic> semi,
     Map<String, dynamic> operation,
   ) async {
-    if (selectedPart > 0 || actionBusy || wmmPlanistaOperationCompleted(operation)) return;
+    if (actionBusy || operation['dostepna'] != true ||
+        wmmPlanistaOperationCompleted(operation)) return;
+    if (selectedPart == 0 && wmmPlanistaParts(order).isNotEmpty) return;
+    final partNumber = selectedPart > 0 ? selectedPart : null;
     final semiCode = (semi['kod'] ?? '').toString();
     final operationName = (operation['nazwa'] ?? '').toString();
     final target = fmtNumber(operation['do_wykonania']);
@@ -1181,6 +1184,7 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Potwierdź wykonanie'),
         content: Text(
+          '${partNumber == null ? "" : "Partia $partNumber · "}'
           'Oznaczyć operację „$operationName” jako wykonaną dla $target szt.?\n\n'
           'Zapisu nie można cofnąć z telefonu.',
         ),
@@ -1205,6 +1209,7 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
         semiproductCode: semiCode,
         operation: operationName,
         baseRevision: (order['wmm_revision'] ?? '').toString(),
+        partNumber: partNumber,
       );
       if (!mounted) return;
       setState(() {
@@ -1213,7 +1218,9 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Zapisano w WM: $operationName — wykonane.'),
+          content: Text(partNumber == null
+              ? 'Zapisano w WM: $operationName — wykonane.'
+              : 'Partia $partNumber: $operationName — wykonane.'),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -1367,6 +1374,9 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
   Widget semiCard(Map<String, dynamic> semi, {required bool expanded}) {
     final byPart = selectedPart > 0;
     final operations = wmmPlanistaOperations(semi);
+    final partBlock = semi['blokada_operacji']?.toString();
+    final ready = !byPart || (order['wmm_odhaczanie_partii'] == true && semi['operacje'] is List && partBlock == null);
+    final wholePreview = !byPart && wmmPlanistaParts(order).isNotEmpty;
     final toMake = double.tryParse((semi['do_wykonania'] ?? 0).toString()) ?? 0;
     final remaining = double.tryParse((semi['pozostalo'] ?? 0).toString()) ?? 0;
     final material = Map<String, dynamic>.from(semi['surowiec'] as Map? ?? const {});
@@ -1444,12 +1454,13 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
             )
           else ...[
             const Text('Operacje', style: TextStyle(fontWeight: FontWeight.w900)),
+            if (byPart && partBlock != null) Text(partBlock, style: const TextStyle(color: kMuted)),
             const SizedBox(height: 5),
             ...operations.map((operation) {
               final done = wmmPlanistaOperationCompleted(operation);
               final available = operation['dostepna'] == true;
               final name = (operation['nazwa'] ?? '').toString();
-              if (byPart) {
+              if (byPart && !ready) {
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 7),
                   child: Row(
@@ -1471,7 +1482,7 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
                   type: MaterialType.transparency,
                   child: CheckboxListTile(
                     value: done,
-                    onChanged: done || !available || actionBusy
+                    onChanged: wholePreview || done || !available || actionBusy
                         ? null
                         : (value) {
                             if (value == true) completeOperation(semi, operation);
@@ -1488,7 +1499,9 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
                     subtitle: Text(
                       done
                           ? 'Wykonano ${fmtNumber(operation['wykonano'])} / ${fmtNumber(operation['do_wykonania'])}'
-                          : available
+                          : wholePreview
+                              ? 'Wykonano ${fmtNumber(operation['wykonano'])} / ${fmtNumber(operation['do_wykonania'])}'
+                              : available
                               ? 'Do wykonania: ${fmtNumber(operation['do_wykonania'])}'
                               : 'Najpierw zakończ poprzednią operację',
                       style: TextStyle(color: done ? kGreen : kMuted),
@@ -1654,9 +1667,14 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
                                     ],
                                     onChanged: actionBusy ? null : (value) => setState(() => selectedPart = value ?? 0),
                                   ),
-                                  if (part != null)
-                                    const Text('Podgląd planu partii. Operacje odhaczasz w widoku Całe zlecenie.',
-                                        style: TextStyle(color: kMuted)),
+                                  Text(
+                                    part == null
+                                        ? 'Podsumowanie. Wybierz partię, żeby odhaczyć operacje.'
+                                        : order['wmm_odhaczanie_partii'] == true
+                                            ? 'Odhaczasz tylko tę partię.'
+                                            : 'Podgląd partii. Do odhaczania zaktualizuj WM na komputerze do 1.2.0.',
+                                    style: const TextStyle(color: kMuted),
+                                  ),
                                 ],
                                 if ((order['termin'] ?? '').toString().isNotEmpty)
                                   Text('Termin: ${order['termin']}'),
