@@ -1450,10 +1450,14 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
               final available = operation['dostepna'] == true;
               final name = (operation['nazwa'] ?? '').toString();
               if (byPart) {
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(name),
-                  trailing: Text('${fmtNumber(semi['do_wykonania'])} szt.'),
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 7),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(name)),
+                      Text('${fmtNumber(semi['do_wykonania'])} szt.'),
+                    ],
+                  ),
                 );
               }
               return Container(
@@ -1463,29 +1467,32 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: done ? kGreen : kBorder),
                 ),
-                child: CheckboxListTile(
-                  value: done,
-                  onChanged: done || !available || actionBusy
-                      ? null
-                      : (value) {
-                          if (value == true) completeOperation(semi, operation);
-                        },
-                  activeColor: kGreen,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(
-                    name,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      decoration: done ? TextDecoration.lineThrough : null,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: CheckboxListTile(
+                    value: done,
+                    onChanged: done || !available || actionBusy
+                        ? null
+                        : (value) {
+                            if (value == true) completeOperation(semi, operation);
+                          },
+                    activeColor: kGreen,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(
+                      name,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        decoration: done ? TextDecoration.lineThrough : null,
+                      ),
                     ),
-                  ),
-                  subtitle: Text(
-                    done
-                        ? 'Wykonano ${fmtNumber(operation['wykonano'])} / ${fmtNumber(operation['do_wykonania'])}'
-                        : available
-                            ? 'Do wykonania: ${fmtNumber(operation['do_wykonania'])}'
-                            : 'Najpierw zakończ poprzednią operację',
-                    style: TextStyle(color: done ? kGreen : kMuted),
+                    subtitle: Text(
+                      done
+                          ? 'Wykonano ${fmtNumber(operation['wykonano'])} / ${fmtNumber(operation['do_wykonania'])}'
+                          : available
+                              ? 'Do wykonania: ${fmtNumber(operation['do_wykonania'])}'
+                              : 'Najpierw zakończ poprzednią operację',
+                      style: TextStyle(color: done ? kGreen : kMuted),
+                    ),
                   ),
                 ),
               );
