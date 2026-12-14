@@ -6,6 +6,38 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+final _partsFixture = <String, dynamic>{
+  'id': '0052',
+  'produkt': 'Produkt testowy',
+  'ilosc': 800,
+  'partie': [400, 400],
+  'wmm_polprodukty': [
+    {
+      'kod': 'P1', 'nazwa': 'Płaskownik', 'potrzeba': 800, 'do_wykonania': 800,
+      'pozostalo': 800,
+      'operacje': [
+        {'nazwa': 'Cięcie', 'do_wykonania': 800, 'dostepna': true},
+      ],
+    },
+  ],
+  'wmm_partie': [
+    for (final index in [1, 2])
+      {
+        'numer': index, 'ilosc': 400,
+        'polprodukty': {
+          'P1': {'potrzeba': 400, 'z_magazynu': 0, 'do_wykonania': 400},
+        },
+      },
+  ],
+};
+
+class _PartsTestApi extends WmApi {
+  _PartsTestApi() : super(const ApiConfig(baseUrl: 'http://localhost:8765', token: 'test'));
+
+  @override
+  Future<Map<String, dynamic>> orderDetail(String id) async => _partsFixture;
+}
+
 void main() {
   test('WMM ma klienta WM i formularz dodawania zlecenia', () {
     const config = ApiConfig(baseUrl: 'http://10.0.2.2:8765', token: 'ABC123');
@@ -377,36 +409,4 @@ void main() {
     expect(gate.initialNotice, contains('Sesja WMM wygasła'));
   });
 
-}
-
-final _partsFixture = <String, dynamic>{
-  'id': '0052',
-  'produkt': 'Produkt testowy',
-  'ilosc': 800,
-  'partie': [400, 400],
-  'wmm_polprodukty': [
-    {
-      'kod': 'P1', 'nazwa': 'Płaskownik', 'potrzeba': 800, 'do_wykonania': 800,
-      'pozostalo': 800,
-      'operacje': [
-        {'nazwa': 'Cięcie', 'do_wykonania': 800, 'dostepna': true},
-      ],
-    },
-  ],
-  'wmm_partie': [
-    for (final index in [1, 2])
-      {
-        'numer': index, 'ilosc': 400,
-        'polprodukty': {
-          'P1': {'potrzeba': 400, 'z_magazynu': 0, 'do_wykonania': 400},
-        },
-      },
-  ],
-};
-
-class _PartsTestApi extends WmApi {
-  _PartsTestApi() : super(const ApiConfig(baseUrl: 'http://localhost:8765', token: 'test'));
-
-  @override
-  Future<Map<String, dynamic>> orderDetail(String id) async => _partsFixture;
 }
