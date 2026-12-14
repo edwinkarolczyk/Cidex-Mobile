@@ -1171,8 +1171,12 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
     Map<String, dynamic> operation,
   ) async {
     if (actionBusy || operation['dostepna'] != true ||
-        wmmPlanistaOperationCompleted(operation)) return;
-    if (selectedPart == 0 && wmmPlanistaParts(order).isNotEmpty) return;
+        wmmPlanistaOperationCompleted(operation)) {
+      return;
+    }
+    if (selectedPart == 0 && wmmPlanistaParts(order).isNotEmpty) {
+      return;
+    }
     final partNumber = selectedPart > 0 ? selectedPart : null;
     final semiCode = (semi['kod'] ?? '').toString();
     final operationName = (operation['nazwa'] ?? '').toString();
