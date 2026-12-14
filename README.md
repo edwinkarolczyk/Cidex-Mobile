@@ -7,7 +7,8 @@ Pierwszy pionowy szkielet aplikacji mobilnej Cidex do obsługi danych Warsztat M
 - Flutter / Android,
 - ciemny interfejs dopasowany do Cidex,
 - ekran konfiguracji adresu API i tokenu,
-- Planista: lista aktualnych zleceń,
+- Planista: lista i szczegóły zleceń, także po QR.
+- WMM 0.5.39 + WM 1.1.6: wybór partii, ilości półproduktów i operacji w danej partii, zdjęcie produktu z kartoteki. Odhaczanie wykonania działa wyłącznie w widoku całego zlecenia.
 - Maszyny: lista, karta maszyny, status, hala/lokalizacja,
 - Skan QR maszyny,
 - Zgłoszenie awarii / serwisu,

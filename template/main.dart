@@ -1041,6 +1041,47 @@ List<Map<String, dynamic>> wmmPlanistaOperations(Map<String, dynamic> semi) {
   return raw.whereType<Map>().map(Map<String, dynamic>.from).toList();
 }
 
+List<Map<String, dynamic>> wmmPlanistaParts(Map<String, dynamic> order) {
+  final raw = order['partie'];
+  if (raw is! List || raw.length < 2 || raw.length > 100) return const [];
+  final quantities = <int>[];
+  for (final value in raw) {
+    final number = num.tryParse('$value');
+    if (number == null || !number.isFinite || number <= 0 ||
+        number > 1000000000000 || number != number.toInt()) return const [];
+    quantities.add(number.toInt());
+  }
+  if (quantities.fold<int>(0, (a, b) => a + b) != num.tryParse('${order['ilosc']}')) {
+    return const [];
+  }
+
+  final supplied = order['wmm_partie'];
+  return List.generate(quantities.length, (index) {
+    if (supplied is List && index < supplied.length && supplied[index] is Map) {
+      final item = Map<String, dynamic>.from(supplied[index] as Map);
+      if (item['numer'] == index + 1 && item['ilosc'] == quantities[index]) {
+        return item;
+      }
+    }
+    // Starszy WM przesyła podział, ale nie rozpisuje ilości półproduktów.
+    return <String, dynamic>{'numer': index + 1, 'ilosc': quantities[index]};
+  });
+}
+
+List<Map<String, dynamic>> wmmPlanistaPartSemis(
+  Map<String, dynamic> order,
+  Map<String, dynamic> part,
+) {
+  final quantities = part['polprodukty'];
+  if (quantities is! Map) return const [];
+  return [
+    for (final semi in wmmPlanistaSemiproducts(order))
+      if (quantities[semi['kod']] is Map &&
+          (num.tryParse('${quantities[semi['kod']]['potrzeba']}') ?? 0) > 0)
+        {...semi, ...Map<String, dynamic>.from(quantities[semi['kod']] as Map)},
+  ];
+}
+
 bool wmmPlanistaOperationCompleted(Map<String, dynamic> operation) =>
     operation['wykonana'] == true;
 
@@ -1070,6 +1111,7 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
   bool actionBusy = false;
   String error = '';
   final Set<String> collapsedSemis = <String>{};
+  int selectedPart = 0;
 
   @override
   void initState() {
@@ -1110,7 +1152,10 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
     try {
       final fresh = await widget.api.orderDetail(orderId);
       if (!mounted) return;
-      setState(() => order = fresh);
+      setState(() {
+        order = fresh;
+        if (selectedPart > wmmPlanistaParts(fresh).length) selectedPart = 0;
+      });
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     } finally {
@@ -1122,7 +1167,7 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
     Map<String, dynamic> semi,
     Map<String, dynamic> operation,
   ) async {
-    if (actionBusy || wmmPlanistaOperationCompleted(operation)) return;
+    if (selectedPart > 0 || actionBusy || wmmPlanistaOperationCompleted(operation)) return;
     final semiCode = (semi['kod'] ?? '').toString();
     final operationName = (operation['nazwa'] ?? '').toString();
     final target = fmtNumber(operation['do_wykonania']);
@@ -1159,7 +1204,10 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
         baseRevision: (order['wmm_revision'] ?? '').toString(),
       );
       if (!mounted) return;
-      setState(() => order = updated);
+      setState(() {
+        order = {...order, ...updated};
+        if (selectedPart > wmmPlanistaParts(order).length) selectedPart = 0;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Zapisano w WM: $operationName — wykonane.'),
@@ -1284,7 +1332,37 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
     );
   }
 
+  Widget? productPicture() {
+    final encoded = order['wmm_produkt_jpeg'];
+    if (encoded is! String || encoded.isEmpty || encoded.length > 87400) return null;
+    try {
+      final bytes = base64Decode(encoded);
+      return Semantics(
+        label: 'Zdjęcie produktu. Stuknij, aby powiększyć.',
+        child: InkWell(
+          onTap: () => showDialog<void>(
+            context: context,
+            builder: (dialog) => Dialog(
+              child: InteractiveViewer(
+                child: Image.memory(bytes, fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined)),
+              ),
+            ),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(9),
+            child: Image.memory(bytes, width: 58, height: 48, fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => const SizedBox.shrink()),
+          ),
+        ),
+      );
+    } on FormatException catch (_) {
+      return null;
+    }
+  }
+
   Widget semiCard(Map<String, dynamic> semi, {required bool expanded}) {
+    final byPart = selectedPart > 0;
     final operations = wmmPlanistaOperations(semi);
     final toMake = double.tryParse((semi['do_wykonania'] ?? 0).toString()) ?? 0;
     final remaining = double.tryParse((semi['pozostalo'] ?? 0).toString()) ?? 0;
@@ -1309,11 +1387,12 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
             'Do wykonania: ${fmtNumber(semi['do_wykonania'])}',
             style: const TextStyle(color: Color(0xFFC4CAD1)),
           ),
-          Text(
-            'Wykonano: ${fmtNumber(semi['wykonano'])}  •  '
-            'Pozostało: ${fmtNumber(semi['pozostalo'])}',
-            style: const TextStyle(color: kMuted),
-          ),
+          if (!byPart)
+            Text(
+              'Wykonano: ${fmtNumber(semi['wykonano'])}  •  '
+              'Pozostało: ${fmtNumber(semi['pozostalo'])}',
+              style: const TextStyle(color: kMuted),
+            ),
           if (rawCode.isNotEmpty || rawName.isNotEmpty) ...[
             const SizedBox(height: 12),
             Container(
@@ -1343,7 +1422,7 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
                       style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   if (barMm > 0) Text('Standardowa sztanga: ${wmmMmWithMeters(barMm)}'),
-                  if (barsNeeded != null && barMm > 0)
+                  if (!byPart && barsNeeded != null && barMm > 0)
                     Text('Potrzeba sztang dla tego surowca w zleceniu: ${fmtNumber(barsNeeded)}'),
                 ],
               ),
@@ -1367,6 +1446,13 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
               final done = wmmPlanistaOperationCompleted(operation);
               final available = operation['dostepna'] == true;
               final name = (operation['nazwa'] ?? '').toString();
+              if (byPart) {
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(name),
+                  trailing: Text('${fmtNumber(semi['do_wykonania'])} szt.'),
+                );
+              }
               return Container(
                 margin: const EdgeInsets.only(top: 6),
                 decoration: BoxDecoration(
@@ -1449,9 +1535,11 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Wykonano: ${fmtNumber(semi['wykonano'])}  •  Pozostało: ${fmtNumber(semi['pozostalo'])}',
+            byPart
+                ? 'Do wykonania w partii: ${fmtNumber(semi['do_wykonania'])} szt.'
+                : 'Wykonano: ${fmtNumber(semi['wykonano'])}  •  Pozostało: ${fmtNumber(semi['pozostalo'])}',
             style: TextStyle(
-              color: remaining <= 0 ? kGreen : kMuted,
+              color: !byPart && remaining <= 0 ? kGreen : kMuted,
               fontWeight: remaining <= 0 ? FontWeight.w800 : FontWeight.normal,
             ),
           ),
@@ -1459,8 +1547,8 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                remaining <= 0 ? '✓ Wykonane — stuknij nagłówek, aby rozwinąć' : 'Stuknij nagłówek, aby rozwinąć',
-                style: TextStyle(color: remaining <= 0 ? kGreen : kMuted, fontWeight: FontWeight.w700),
+                !byPart && remaining <= 0 ? '✓ Wykonane — stuknij nagłówek, aby rozwinąć' : 'Stuknij nagłówek, aby rozwinąć',
+                style: TextStyle(color: !byPart && remaining <= 0 ? kGreen : kMuted, fontWeight: FontWeight.w700),
               ),
             ),
           if (expanded) ...[
@@ -1475,7 +1563,10 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
   @override
   Widget build(BuildContext context) {
     final status = (order['status'] ?? 'nowe').toString();
-    final semis = wmmPlanistaSemiproducts(order);
+    final parts = wmmPlanistaParts(order);
+    final part = selectedPart > 0 && selectedPart <= parts.length ? parts[selectedPart - 1] : null;
+    final semis = part == null ? wmmPlanistaSemiproducts(order) : wmmPlanistaPartSemis(order, part);
+    final picture = productPicture();
     return Scaffold(
       appBar: AppBar(
         title: Text('Zlecenie $orderId'),
@@ -1522,17 +1613,41 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        '${order['produkt'] ?? 'Brak produktu'}',
+                                        '${order['wmm_produkt_nazwa'] ?? order['produkt'] ?? 'Brak produktu'}',
                                         style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
                                       ),
                                     ),
+                                    if (picture != null) ...[picture, const SizedBox(width: 8)],
                                     StatusPill(text: status, color: statusColor(status)),
                                   ],
                                 ),
                                 const SizedBox(height: 12),
                                 Text('Zlec. wew: ${order['zlec_wew'] ?? '—'}'),
                                 Text('Warsztatowe: ${order['id'] ?? '—'}'),
-                                Text('Ilość: ${fmtNumber(order['ilosc'])}'),
+                                Text(part == null
+                                    ? 'Ilość: ${fmtNumber(order['ilosc'])}'
+                                    : 'Partia $selectedPart/${parts.length}: ${fmtNumber(part['ilosc'])} szt.'),
+                                if (parts.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  DropdownButton<int>(
+                                    key: const ValueKey('wmm_part_picker'),
+                                    isExpanded: true,
+                                    value: part == null ? 0 : selectedPart,
+                                    items: [
+                                      const DropdownMenuItem(value: 0, child: Text('Całe zlecenie')),
+                                      for (var index = 0; index < parts.length; index++)
+                                        DropdownMenuItem(
+                                          value: index + 1,
+                                          child: Text('Partia ${index + 1}/${parts.length} · '
+                                              '${fmtNumber(parts[index]['ilosc'])} szt.'),
+                                        ),
+                                    ],
+                                    onChanged: actionBusy ? null : (value) => setState(() => selectedPart = value ?? 0),
+                                  ),
+                                  if (part != null)
+                                    const Text('Podgląd planu partii. Operacje odhaczasz w widoku Całe zlecenie.',
+                                        style: TextStyle(color: kMuted)),
+                                ],
                                 if ((order['termin'] ?? '').toString().isNotEmpty)
                                   Text('Termin: ${order['termin']}'),
                               ],
@@ -1545,10 +1660,14 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
                           ),
                           const SizedBox(height: 10),
                           if (semis.isEmpty)
-                            const RoundedCard(
+                            RoundedCard(
                               child: Text(
-                                'Brak półproduktów w tym zleceniu.',
-                                style: TextStyle(color: kMuted),
+                                part == null
+                                    ? 'Brak półproduktów w tym zleceniu.'
+                                    : part['polprodukty'] is Map
+                                        ? 'Brak półproduktów w aktualnym planie tej partii.'
+                                        : 'Zaktualizuj WM na komputerze do 1.1.6 lub nowszego, aby zobaczyć operacje partii.',
+                                style: const TextStyle(color: kMuted),
                               ),
                             )
                           else ...[
@@ -1557,7 +1676,7 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
                               final done = <Map<String, dynamic>>[];
                               for (final semi in semis) {
                                 final remaining = double.tryParse((semi['pozostalo'] ?? 0).toString()) ?? 0;
-                                (remaining <= 0 ? done : active).add(semi);
+                                (part == null && remaining <= 0 ? done : active).add(semi);
                               }
                               return [
                                 ...active.expand(

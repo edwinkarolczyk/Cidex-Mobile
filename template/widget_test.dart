@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:cidex_mobile/main.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -327,6 +328,31 @@ void main() {
     );
   });
 
+  test('WMM pokazuje partie bez przenoszenia postępu między nimi', () {
+    final parts = wmmPlanistaParts(_partsFixture);
+    expect(parts.map((part) => part['ilosc']), [400, 400]);
+    final row = wmmPlanistaPartSemis(_partsFixture, parts.last).single;
+    expect(row['do_wykonania'], 400);
+    expect(wmmPlanistaParts({..._partsFixture, 'ilosc': 801}), isEmpty);
+    final oldServer = {..._partsFixture}..remove('wmm_partie');
+    expect(wmmPlanistaParts(oldServer), hasLength(2));
+    expect(wmmPlanistaPartSemis(oldServer, wmmPlanistaParts(oldServer).first), isEmpty);
+  });
+
+  testWidgets('WMM w podglądzie partii nie pozwala odhaczyć całości', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: PlanistaOrderScreen(api: _PartsTestApi(), initial: _partsFixture),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('wmm_part_picker')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Partia 2/2 · 400 szt.').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Partia 2/2: 400 szt.'), findsOneWidget);
+    expect(find.byType(CheckboxListTile), findsNothing);
+    expect(find.text('Ilość: 800'), findsNothing);
+  });
+
   test('WMM 0.5.38 rozróżnia stan sesji po powrocie z tła', () {
     expect(
       wmmSessionStateLabel(WmmSessionCheckState.connected),
@@ -351,4 +377,36 @@ void main() {
     expect(gate.initialNotice, contains('Sesja WMM wygasła'));
   });
 
+}
+
+final _partsFixture = <String, dynamic>{
+  'id': '0052',
+  'produkt': 'Produkt testowy',
+  'ilosc': 800,
+  'partie': [400, 400],
+  'wmm_polprodukty': [
+    {
+      'kod': 'P1', 'nazwa': 'Płaskownik', 'potrzeba': 800, 'do_wykonania': 800,
+      'pozostalo': 800,
+      'operacje': [
+        {'nazwa': 'Cięcie', 'do_wykonania': 800, 'dostepna': true},
+      ],
+    },
+  ],
+  'wmm_partie': [
+    for (final index in [1, 2])
+      {
+        'numer': index, 'ilosc': 400,
+        'polprodukty': {
+          'P1': {'potrzeba': 400, 'z_magazynu': 0, 'do_wykonania': 400},
+        },
+      },
+  ],
+};
+
+class _PartsTestApi extends WmApi {
+  _PartsTestApi() : super(const ApiConfig(baseUrl: 'http://localhost:8765', token: 'test'));
+
+  @override
+  Future<Map<String, dynamic>> orderDetail(String id) async => _partsFixture;
 }
