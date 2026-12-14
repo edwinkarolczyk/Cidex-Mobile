@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -1048,7 +1049,9 @@ List<Map<String, dynamic>> wmmPlanistaParts(Map<String, dynamic> order) {
   for (final value in raw) {
     final number = num.tryParse('$value');
     if (number == null || !number.isFinite || number <= 0 ||
-        number > 1000000000000 || number != number.toInt()) return const [];
+        number > 1000000000000 || number != number.toInt()) {
+      return const [];
+    }
     quantities.add(number.toInt());
   }
   if (quantities.fold<int>(0, (a, b) => a + b) != num.tryParse('${order['ilosc']}')) {
@@ -1345,14 +1348,14 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
             builder: (dialog) => Dialog(
               child: InteractiveViewer(
                 child: Image.memory(bytes, fit: BoxFit.contain,
-                    errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined)),
+                    errorBuilder: (context, error, stackTrace) => const Icon(Icons.broken_image_outlined)),
               ),
             ),
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(9),
             child: Image.memory(bytes, width: 58, height: 48, fit: BoxFit.contain,
-                errorBuilder: (_, _, _) => const SizedBox.shrink()),
+                errorBuilder: (context, error, stackTrace) => const SizedBox.shrink()),
           ),
         ),
       );
