@@ -12,13 +12,14 @@ Map<String, String>? wmmParseObjectQr(String raw) {
   if (value.isEmpty) return null;
 
   final orderMatch = RegExp(
-    r'^(?:WM|WMM|CIDEX):PLANISTA:(?:ORDER|ZLECENIE):(.+)$',
+    r'^(?:WM|WMM|CIDEX):PLANISTA:(?:ORDER|ZLECENIE):([^:]+)(?::PART:([1-9][0-9]{0,2}))?$',
     caseSensitive: false,
   ).firstMatch(value);
   if (orderMatch != null) {
     final id = (orderMatch.group(1) ?? '').trim();
     if (id.isEmpty) return null;
-    return <String, String>{'entity': 'order', 'id': id};
+    final part = orderMatch.group(2);
+    return <String, String>{'entity': 'order', 'id': id, if (part != null) 'part': part};
   }
 
   final match = RegExp(
@@ -124,6 +125,7 @@ NEW_RESOLVE = r'''  Future<void> resolve(String code) async {
             builder: (_) => PlanistaOrderScreen(
               api: widget.api,
               initial: <String, dynamic>{'id': id},
+              initialPart: int.tryParse(hinted?['part'] ?? ''),
             ),
           ),
         );

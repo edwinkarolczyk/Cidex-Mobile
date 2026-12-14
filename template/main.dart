@@ -1099,10 +1099,12 @@ class PlanistaOrderScreen extends StatefulWidget {
     super.key,
     required this.api,
     required this.initial,
+    this.initialPart,
   });
 
   final CidexApi api;
   final Map<String, dynamic> initial;
+  final int? initialPart;
 
   @override
   State<PlanistaOrderScreen> createState() => _PlanistaOrderScreenState();
@@ -1115,11 +1117,13 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
   String error = '';
   final Set<String> collapsedSemis = <String>{};
   int selectedPart = 0;
+  int? pendingQrPart;
 
   @override
   void initState() {
     super.initState();
     order = Map<String, dynamic>.from(widget.initial);
+    pendingQrPart = widget.initialPart;
     load();
   }
 
@@ -1157,7 +1161,19 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
       if (!mounted) return;
       setState(() {
         order = fresh;
-        if (selectedPart > wmmPlanistaParts(fresh).length) selectedPart = 0;
+        final partCount = wmmPlanistaParts(fresh).length;
+        final scanned = pendingQrPart;
+        pendingQrPart = null;
+        if (scanned != null) {
+          if (scanned < 1 || scanned > partCount) {
+            selectedPart = 0;
+            error = 'Partia $scanned z kodu QR nie występuje w aktualnym planie. Sprawdź najnowszą kartę.';
+          } else {
+            selectedPart = scanned;
+          }
+        } else if (selectedPart > partCount) {
+          selectedPart = 0;
+        }
       });
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -1382,6 +1398,7 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
     final ready = !byPart || (order['wmm_odhaczanie_partii'] == true && semi['operacje'] is List && partBlock == null);
     final wholePreview = !byPart && wmmPlanistaParts(order).isNotEmpty;
     final toMake = double.tryParse((semi['do_wykonania'] ?? 0).toString()) ?? 0;
+    final materialPlan = semi['aktualny_plan_do_wykonania'];
     final remaining = double.tryParse((semi['pozostalo'] ?? 0).toString()) ?? 0;
     final material = Map<String, dynamic>.from(semi['surowiec'] as Map? ?? const {});
     final rawCode = (material['kod'] ?? '').toString();
@@ -1404,6 +1421,10 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
             'Do wykonania: ${fmtNumber(semi['do_wykonania'])}',
             style: const TextStyle(color: Color(0xFFC4CAD1)),
           ),
+          if (byPart && materialPlan != null &&
+              fmtNumber(materialPlan) != fmtNumber(semi['do_wykonania']))
+            Text('W aktualnym planie materiałowym: ${fmtNumber(materialPlan)} szt.',
+                style: const TextStyle(color: kMuted)),
           if (!byPart)
             Text(
               'Wykonano: ${fmtNumber(semi['wykonano'])}  •  '
@@ -1563,7 +1584,7 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
           const SizedBox(height: 8),
           Text(
             byPart
-                ? 'Do wykonania w partii: ${fmtNumber(semi['do_wykonania'])} szt.'
+                ? 'Plan operacji partii: ${fmtNumber(semi['do_wykonania'])} szt.'
                 : 'Wykonano: ${fmtNumber(semi['wykonano'])}  •  Pozostało: ${fmtNumber(semi['pozostalo'])}',
             style: TextStyle(
               color: !byPart && remaining <= 0 ? kGreen : kMuted,

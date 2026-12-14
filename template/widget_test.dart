@@ -466,6 +466,23 @@ void main() {
     expect(tester.widget<CheckboxListTile>(checkbox).value, false);
   });
 
+  testWidgets('QR karty otwiera wskazaną partię zamiast całego zlecenia', (tester) async {
+    final qr = wmmParseObjectQr('WM:PLANISTA:ORDER:0052:PART:2')!;
+    expect(qr['id'], '0052');
+    expect(wmmParseObjectQr('WM:PLANISTA:ORDER:0052:PART:0'), isNull);
+    await tester.pumpWidget(MaterialApp(
+      home: PlanistaOrderScreen(
+        api: _BatchWriteTestApi(),
+        initial: {'id': qr['id']},
+        initialPart: int.parse(qr['part']!),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Partia 2/2: 400 szt.'), findsOneWidget);
+    expect(find.text('Ilość: 800'), findsNothing);
+    expect(tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).onChanged, isNotNull);
+  });
+
   test('WMM 0.5.38 rozróżnia stan sesji po powrocie z tła', () {
     expect(
       wmmSessionStateLabel(WmmSessionCheckState.connected),
