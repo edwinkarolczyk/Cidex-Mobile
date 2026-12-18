@@ -87,7 +87,67 @@ class _BatchWriteTestApi extends WmApi {
   }
 }
 
+class _CorrectionApi extends WmApi {
+  _CorrectionApi() : super(const ApiConfig(baseUrl: 'http://localhost:8765', token: 'test'));
+
+  final writes = <List<Object>>[];
+  static final initial = <String, dynamic>{
+    'id': 'SUR-1',
+    'nazwa': 'Profil',
+    'stan': 100,
+    'jednostka': 'm',
+    'can_adjust_stock': true,
+    'corrections': [],
+  };
+
+  @override
+  Future<Map<String, dynamic>> adjustWarehouse(String id, double stock, double expectedStock, String reason) async {
+    writes.add([id, stock, expectedStock, reason]);
+    return {
+      ...initial,
+      'stan': stock,
+      'corrections': [
+        {'stan_przed': expectedStock, 'stan_po': stock, 'user': 'Edwin', 'comment': reason},
+      ],
+    };
+  }
+}
+
 void main() {
+  test('stan faktyczny pozwala na zero i przecinek, odrzuca błędne wartości', () {
+    expect(wmmWarehouseActualQuantity('0'), 0);
+    expect(wmmWarehouseActualQuantity('86,5'), 86.5);
+    for (final value in ['', 'NaN', 'Infinity', '-1', 'abc']) {
+      expect(wmmWarehouseActualQuantity(value), isNull);
+    }
+  });
+
+  testWidgets('korekta podaje stan końcowy, pokazuje różnicę i historię', (tester) async {
+    final api = _CorrectionApi();
+    await tester.pumpWidget(MaterialApp(
+      home: WarehouseItemScreen(api: api, initial: _CorrectionApi.initial, canCorrect: true),
+    ));
+    final button = find.text('Wpisz stan po przeliczeniu');
+    await tester.scrollUntilVisible(button, 150);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    final stock = find.byKey(const ValueKey('warehouse-actual-stock'));
+    await tester.enterText(stock, '86');
+    await tester.pump();
+    expect(find.text('100 → 86 m (korekta -14 m)'), findsOneWidget);
+    expect(api.writes, isEmpty);
+    await tester.enterText(find.widgetWithText(TextField, 'Powód korekty'), 'Przeliczenie');
+    await tester.pump();
+    await tester.tap(find.text('Zapisz korektę'));
+    await tester.pumpAndSettle();
+    expect(api.writes.single, ['SUR-1', 86.0, 100.0, 'Przeliczenie']);
+    final history = find.text('Historia korekt');
+    await tester.scrollUntilVisible(history, 100);
+    await tester.tap(history);
+    await tester.pumpAndSettle();
+    expect(find.text('Edwin • Przeliczenie'), findsOneWidget);
+  });
+
   test('WMM ma klienta WM i formularz dodawania zlecenia', () {
     const config = ApiConfig(baseUrl: 'http://10.0.2.2:8765', token: 'ABC123');
     final api = WmApi(config);

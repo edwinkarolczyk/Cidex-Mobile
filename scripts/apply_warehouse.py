@@ -28,7 +28,12 @@ NEW_HOME_TILE = r'''                  ActionTile(
                     icon: Icons.inventory_2_rounded,
                     title: 'Magazyn',
                     subtitle: 'Stany i przyjęcia materiału',
-                    onTap: () => open(WarehouseScreen(api: api)),
+                    onTap: () {
+                      final arguments = ModalRoute.of(context)?.settings.arguments;
+                      final user = arguments is Map ? arguments['wmm_user'] : null;
+                      final role = user is Map ? user['role']?.toString().trim().toLowerCase() : null;
+                      open(WarehouseScreen(api: api, canCorrect: role == 'brygadzista'));
+                    },
                   ),
 '''
 
@@ -42,6 +47,33 @@ WAREHOUSE_API_OLD = r'''  Future<List<Map<String, dynamic>>> warehouse() async {
 WAREHOUSE_API_NEW = r'''  Future<List<Map<String, dynamic>>> warehouse() async {
     final payload = await getJson('/api/v1/warehouse');
     return _items(payload);
+  }
+
+  Future<Map<String, dynamic>> adjustWarehouse(
+    String id,
+    double stock,
+    double expectedStock,
+    String reason,
+  ) async {
+    final path = '/api/v1/warehouse/${Uri.encodeComponent(id)}/adjust';
+    final correction = <String, dynamic>{
+      'stock': stock,
+      'expected_stock': expectedStock,
+      'reason': reason,
+    };
+    final identityPath = '$path#correction';
+    final identityBody = jsonEncode(correction);
+    final requestId = await beginWriteRequest(identityPath, identityBody);
+    try {
+      final result = await postJson(path, {...correction, 'request_id': requestId});
+      await completeWriteRequest(identityPath, identityBody);
+      return Map<String, dynamic>.from(result['item'] as Map);
+    } on ApiException catch (error) {
+      if (error.statusCode == 409) {
+        await completeWriteRequest(identityPath, identityBody);
+      }
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> receiveWarehouse(
@@ -90,6 +122,19 @@ List<Map<String, dynamic>> wmmWarehouseReceipts(Map<String, dynamic> item) {
   return raw.whereType<Map>().map(Map<String, dynamic>.from).toList();
 }
 
+double? wmmWarehouseActualQuantity(String text) {
+  final parsed = double.tryParse(text.trim().replaceAll(',', '.'));
+  return parsed != null && parsed.isFinite && parsed >= 0 ? parsed : null;
+}
+
+List<Map<String, dynamic>> wmmWarehouseCorrections(Map<String, dynamic> item) {
+  final rows = item['corrections'];
+  if (rows is! List) return const [];
+  final result = rows.whereType<Map>().map(Map<String, dynamic>.from).toList();
+  result.sort((a, b) => (b['ts'] ?? '').toString().compareTo((a['ts'] ?? '').toString()));
+  return result;
+}
+
 String wmmWarehouseNumber(num value) {
   final number = value.toDouble();
   if (number == number.roundToDouble()) return number.toInt().toString();
@@ -97,7 +142,9 @@ String wmmWarehouseNumber(num value) {
 }
 
 class WarehouseScreen extends StatefulWidget {
-  const WarehouseScreen({super.key, required this.api});
+  const WarehouseScreen({super.key, required this.api, this.canCorrect = false});
+
+  final bool canCorrect;
 
   final WmApi api;
 
@@ -243,7 +290,7 @@ class _WarehouseScreenState extends State<WarehouseScreen> {
                                         : () async {
                                             await Navigator.of(context).push(
                                               MaterialPageRoute(
-                                                builder: (_) => WarehouseItemScreen(api: widget.api, initial: item),
+                                                builder: (_) => WarehouseItemScreen(api: widget.api, initial: item, canCorrect: widget.canCorrect),
                                               ),
                                             );
                                             await load();
@@ -302,7 +349,9 @@ class _WarehouseScreenState extends State<WarehouseScreen> {
 }
 
 class WarehouseItemScreen extends StatefulWidget {
-  const WarehouseItemScreen({super.key, required this.api, required this.initial});
+  const WarehouseItemScreen({super.key, required this.api, required this.initial, this.canCorrect = false});
+
+  final bool canCorrect;
 
   final WmApi api;
   final Map<String, dynamic> initial;
@@ -340,6 +389,98 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
       });
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
+    }
+  }
+
+  Future<void> adjust() async {
+    if (actionBusy || !widget.canCorrect || item['can_adjust_stock'] != true) return;
+    final itemId = id;
+    final before = wmmWarehouseStock(item);
+    final unit = wmmWarehouseUnit(item);
+    final reserved = item['reserved_stock'];
+    double? counted;
+    String reason = '';
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) {
+          final after = counted;
+          final difference = after == null ? null : after - before;
+          return AlertDialog(
+            title: const Text('Wpisz stan po przeliczeniu'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${wmmWarehouseName(item)} • $itemId'),
+                  Text('Aktualny stan: ${wmmWarehouseNumber(before)} $unit'),
+                  TextField(
+                    key: const ValueKey('warehouse-actual-stock'),
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(labelText: 'Stan faktyczny', suffixText: unit),
+                    onChanged: (value) => update(() => counted = wmmWarehouseActualQuantity(value)),
+                  ),
+                  TextField(
+                    decoration: const InputDecoration(labelText: 'Powód korekty'),
+                    maxLength: 300,
+                    onChanged: (value) => update(() => reason = value.trim()),
+                  ),
+                  if (after != null && difference != null)
+                    Text(
+                      '${wmmWarehouseNumber(before)} → ${wmmWarehouseNumber(after)} $unit '
+                      '(korekta ${difference > 0 ? '+' : ''}${wmmWarehouseNumber(difference)} $unit)',
+                    ),
+                  if (after != null && reserved is num && reserved > after)
+                    Text(
+                      'Do rezerwacji zabraknie ${wmmWarehouseNumber(reserved - after)} $unit.',
+                      style: const TextStyle(color: kRed),
+                    ),
+                  const Text('Korekta nie zmienia rezerwacji zleceń.'),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Anuluj')),
+              FilledButton(
+                onPressed: after == null || after == before || reason.isEmpty
+                    ? null
+                    : () => Navigator.pop(dialogContext, true),
+                child: const Text('Zapisz korektę'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    final after = counted;
+    if (!mounted || approved != true || after == null) return;
+    setState(() {
+      actionBusy = true;
+      error = '';
+    });
+    try {
+      final updated = await widget.api.adjustWarehouse(itemId, after, before, reason);
+      if (!mounted) return;
+      setState(() => item = updated);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Zapisano korektę stanu.')));
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.statusCode == 409) {
+        await refresh();
+        if (mounted) {
+          setState(() => error = 'Stan zmienił się w WM. Sprawdź aktualną ilość przed ponowieniem korekty.');
+        }
+      } else {
+        setState(() => error = e.toString());
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    } finally {
+      if (mounted) setState(() => actionBusy = false);
     }
   }
 
@@ -635,12 +776,39 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                       ),
                     ),
                     WmmHelpIcon(
-                      text: 'Każde przyjęcie zapisuje ilość, użytkownika i czas w historii Magazynu. W tej wersji WMM nie obsługuje wydania ani korekty stanu.',
+                      text: 'Każde przyjęcie zapisuje ilość, użytkownika i czas w historii Magazynu. Aby wpisać ilość po przeliczeniu, użyj osobnej korekty stanu.',
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
                 WarehouseReceiptHistory(receipts: receipts, unit: unit),
+                if (widget.canCorrect && item['can_adjust_stock'] == true) ...[
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: actionBusy ? null : adjust,
+                    icon: const Icon(Icons.edit_note_rounded),
+                    label: const Text('Wpisz stan po przeliczeniu'),
+                  ),
+                ],
+                if (item['corrections'] is List)
+                  RoundedCard(
+                    child: ExpansionTile(
+                      title: const Text('Historia korekt'),
+                      children: [
+                        if (wmmWarehouseCorrections(item).isEmpty)
+                          const ListTile(title: Text('Brak korekt')),
+                        for (final entry in wmmWarehouseCorrections(item))
+                          ListTile(
+                            title: Text("${entry['stan_przed']} → ${entry['stan_po']} $unit"),
+                            subtitle: Text([
+                              entry['ts'],
+                              entry['user'],
+                              entry['comment'],
+                            ].whereType<String>().where((s) => s.isNotEmpty).join(' • ')),
+                          ),
+                      ],
+                    ),
+                  ),
                 if (error.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Text(error, style: const TextStyle(color: kRed, fontWeight: FontWeight.w700)),
