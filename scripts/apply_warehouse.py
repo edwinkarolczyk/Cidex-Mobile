@@ -153,13 +153,39 @@ String wmmStocktakeBarsLabel(Object? bars) {
   if (bars is! List) return '';
   return bars.whereType<Map>().where((row) =>
       row['count'] is int && row['length_mm'] is int).map((row) =>
-      "${row['count']} × ${wmmWarehouseNumber((row['length_mm'] as int) / 1000)} m"
+      "${row['count']} × ${wmmWarehouseDisplayAmount(row['length_mm'] as int, 'mm')}"
   ).join('  +  ');
 }
 
 class _WmmStocktakeInput {
   String count = '';
   String metres = '';
+}
+
+bool wmmWarehouseIsMillimetres(String unit) => unit.trim().toLowerCase() == 'mm';
+
+String wmmWarehouseDisplayAmount(num value, String unit) {
+  if (wmmWarehouseIsMillimetres(unit)) {
+    final metres = (value / 1000).toStringAsFixed(6)
+        .replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+    return "${metres.replaceAll('.', ',')} m";
+  }
+  return "${wmmWarehouseNumber(value)}${unit.isEmpty ? '' : ' $unit'}";
+}
+
+double? wmmWarehouseParseDisplayAmount(String text, String unit) {
+  final value = wmmWarehouseActualQuantity(text);
+  if (value == null) return null;
+  final stored = wmmWarehouseIsMillimetres(unit) ? value * 1000 : value;
+  return stored.isFinite ? stored : null;
+}
+
+String wmmWarehouseCorrectionRange(Map<String, dynamic> entry, String unit) {
+  String display(Object? value) {
+    final number = double.tryParse(value.toString().replaceAll(',', '.'));
+    return number != null && number.isFinite ? wmmWarehouseDisplayAmount(number, unit) : '—';
+  }
+  return "${display(entry['stan_przed'])} → ${display(entry['stan_po'])}";
 }
 
 String wmmWarehouseNumber(num value) {
@@ -349,7 +375,7 @@ class _WarehouseScreenState extends State<WarehouseScreen> {
                                                 ),
                                                 const SizedBox(height: 8),
                                                 Text(
-                                                  'Stan: ${wmmWarehouseNumber(stock)}${unit.isEmpty ? '' : ' $unit'}',
+                                                  'Stan: ${wmmWarehouseDisplayAmount(stock, unit)}',
                                                   style: const TextStyle(color: kGreen, fontWeight: FontWeight.w900, fontSize: 15),
                                                 ),
                                                 if (location.isNotEmpty) ...[
@@ -454,7 +480,7 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text('${wmmWarehouseName(item)} • $itemId'),
-                  Text('Aktualny stan: ${wmmWarehouseNumber(before)} $unit'),
+                  Text('Aktualny stan: ${wmmWarehouseDisplayAmount(before, unit)}'),
                   if (barMode) ...[
                     const SizedBox(height: 8),
                     for (final (index, row) in rows.indexed)
@@ -507,14 +533,14 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                       label: const Text('Dodaj inną długość'),
                     ),
                     if (bars != null)
-                      Text('${wmmStocktakeBarsLabel(bars)} = ${wmmWarehouseNumber(after! / 1000)} m'),
+                      Text('${wmmStocktakeBarsLabel(bars)} = ${wmmWarehouseDisplayAmount(after!, unit)}'),
                   ] else
                   TextField(
                     key: const ValueKey('warehouse-actual-stock'),
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(labelText: 'Stan faktyczny', suffixText: unit),
+                    decoration: InputDecoration(labelText: 'Stan faktyczny', suffixText: wmmWarehouseIsMillimetres(unit) ? 'm' : unit),
                     onChanged: (value) => update(() {
-                      counted = wmmWarehouseActualQuantity(value);
+                      counted = wmmWarehouseParseDisplayAmount(value, unit);
                       settlementChecked = false;
                     }),
                   ),
@@ -525,12 +551,12 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                   ),
                   if (after != null && difference != null)
                     Text(
-                      '${wmmWarehouseNumber(before)} → ${wmmWarehouseNumber(after)} $unit '
-                      '(korekta ${difference > 0 ? '+' : ''}${wmmWarehouseNumber(difference)} $unit)',
+                      '${wmmWarehouseDisplayAmount(before, unit)} → ${wmmWarehouseDisplayAmount(after, unit)} '
+                      '(korekta ${difference > 0 ? '+' : ''}${wmmWarehouseDisplayAmount(difference, unit)})',
                     ),
                   if (after != null && reserved is num && reserved > after)
                     Text(
-                      'Do rezerwacji zabraknie ${wmmWarehouseNumber(reserved - after)} $unit.',
+                      'Do rezerwacji zabraknie ${wmmWarehouseDisplayAmount(reserved - after, unit)}.',
                       style: const TextStyle(color: kRed),
                     ),
                   const Text('Korekta nie zmienia rezerwacji zleceń.'),
@@ -622,7 +648,7 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
               Text('${wmmWarehouseName(item)} • $id', style: const TextStyle(fontWeight: FontWeight.w900)),
               const SizedBox(height: 4),
               Text(
-                'Aktualny stan: ${wmmWarehouseNumber(wmmWarehouseStock(item))}${unit.isEmpty ? '' : ' $unit'}',
+                'Aktualny stan: ${wmmWarehouseDisplayAmount(wmmWarehouseStock(item), unit)}',
                 style: const TextStyle(color: kGreen, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 16),
@@ -722,7 +748,7 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Potwierdź przyjęcie'),
         content: Text(
-          'Dodać +${wmmWarehouseNumber(qty)}${unit.isEmpty ? '' : ' $unit'} do ${wmmWarehouseName(item)}?\n\nStan: ${wmmWarehouseNumber(before)} → ${wmmWarehouseNumber(before + qty)}${unit.isEmpty ? '' : ' $unit'}',
+          'Dodać +${wmmWarehouseDisplayAmount(qty, unit)} do ${wmmWarehouseName(item)}?\n\nStan: ${wmmWarehouseDisplayAmount(before, unit)} → ${wmmWarehouseDisplayAmount(before + qty, unit)}',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Anuluj')),
@@ -753,7 +779,7 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Przyjęto +${wmmWarehouseNumber(qty)}${unit.isEmpty ? '' : ' $unit'}. Nowy stan: ${wmmWarehouseNumber(wmmWarehouseStock(item))}${unit.isEmpty ? '' : ' $unit'}.',
+            'Przyjęto +${wmmWarehouseDisplayAmount(qty, unit)}. Nowy stan: ${wmmWarehouseDisplayAmount(wmmWarehouseStock(item), unit)}.',
           ),
           behavior: SnackBarBehavior.floating,
         ),
@@ -781,7 +807,10 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
     final location = wmmWarehouseLocation(item);
     final kind = (item['rodzaj'] ?? item['typ'] ?? '').toString().trim();
     final size = (item['rozmiar'] ?? '').toString().trim();
-    final length = (item['dlugosc'] ?? item['długość'] ?? '').toString().trim();
+    final rawLength = (item['dlugosc_sztangi_mm'] ?? item['dlugosc'] ?? item['długość'] ?? '').toString().trim();
+    final lengthMm = double.tryParse(rawLength.replaceAll(',', '.'));
+    final length = wmmWarehouseIsMillimetres(unit) && lengthMm != null
+        ? wmmWarehouseDisplayAmount(lengthMm, unit) : rawLength;
     final section = (item['sekcja'] ?? '').toString().trim();
     final receipts = wmmWarehouseReceipts(item);
     Map<String, dynamic>? countedBars;
@@ -831,7 +860,7 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        '${wmmWarehouseNumber(stock)}${unit.isEmpty ? '' : ' $unit'}',
+                        '${wmmWarehouseDisplayAmount(stock, unit)}',
                         style: const TextStyle(color: kGreen, fontWeight: FontWeight.w900, fontSize: 30),
                       ),
                       const Text('Aktualny stan', style: TextStyle(color: kMuted, fontWeight: FontWeight.w700)),
@@ -929,7 +958,7 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                             const ListTile(title: Text('Brak korekt')),
                           for (final entry in wmmWarehouseCorrections(item))
                             ListTile(
-                              title: Text("${entry['stan_przed']} → ${entry['stan_po']} $unit"),
+                              title: Text(wmmWarehouseCorrectionRange(entry, unit)),
                               subtitle: Text([
                                 entry['ts'],
                                 entry['user'],
@@ -1018,7 +1047,7 @@ class WarehouseReceiptHistory extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '+${wmmWarehouseNumber(qty)}${rowUnit.isEmpty ? '' : ' $rowUnit'}',
+                                '+${wmmWarehouseDisplayAmount(qty, rowUnit)}',
                                 style: const TextStyle(color: kGreen, fontWeight: FontWeight.w900),
                               ),
                               Text(

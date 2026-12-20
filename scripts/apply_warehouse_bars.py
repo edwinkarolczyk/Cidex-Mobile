@@ -8,12 +8,12 @@ APP_VERSION = "0.5.17"
 
 HELPERS = r'''
 bool wmmWarehouseUsesBars(Map<String, dynamic> item) =>
-    wmmWarehouseUnit(item).trim().toLowerCase() == 'mm';
+    wmmWarehouseIsMillimetres(wmmWarehouseUnit(item));
 
 double? wmmWarehouseBarsTotal(String countText, String lengthText) {
   final count = double.tryParse(countText.trim().replaceAll(',', '.'));
   final length = double.tryParse(lengthText.trim().replaceAll(',', '.'));
-  if (count == null || length == null || count <= 0 || length <= 0) return null;
+  if (count == null || length == null || !count.isFinite || !length.isFinite || count <= 0 || length <= 0) return null;
   if ((count - count.roundToDouble()).abs() > 0.000000001) return null;
   return count.round() * length;
 }
@@ -35,7 +35,7 @@ ASK_RECEIPT = r'''  Future<Map<String, String>?> _askReceipt() async {
           children: [
             Expanded(child: Text('Przyjmij materiał')),
             WmmHelpIcon(
-              text: 'Przyjęcie zwiększa wyłącznie stan istniejącego surowca. Dla materiału liczonego w mm podaj liczbę pełnych sztang i długość jednej sztangi, tak samo jak w desktopowym WM.',
+              text: 'Przyjęcie zwiększa wyłącznie stan istniejącego surowca. Dla materiału liczonego w mm podaj liczbę sztang i długość jednej w metrach.',
             ),
           ],
         ),
@@ -47,7 +47,7 @@ ASK_RECEIPT = r'''  Future<Map<String, String>?> _askReceipt() async {
               Text('${wmmWarehouseName(item)} • $id', style: const TextStyle(fontWeight: FontWeight.w900)),
               const SizedBox(height: 4),
               Text(
-                'Aktualny stan: ${wmmWarehouseNumber(wmmWarehouseStock(item))}${unit.isEmpty ? '' : ' $unit'}',
+                'Aktualny stan: ${wmmWarehouseDisplayAmount(wmmWarehouseStock(item), unit)}',
                 style: const TextStyle(color: kGreen, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 16),
@@ -66,8 +66,8 @@ ASK_RECEIPT = r'''  Future<Map<String, String>?> _askReceipt() async {
                   controller: barLength,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
-                    labelText: 'Długość sztangi [mm]',
-                    suffixText: 'mm',
+                    labelText: 'Długość sztangi',
+                    suffixText: 'm',
                     prefixIcon: Icon(Icons.straighten_rounded),
                   ),
                 ),
@@ -79,7 +79,7 @@ ASK_RECEIPT = r'''  Future<Map<String, String>?> _askReceipt() async {
                     SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'WMM policzy: liczba sztang × długość sztangi. Wynik zostanie dodany do stanu w mm dokładnie jak w WM.',
+                        'WMM policzy łączny metraż. Do WM przekaże wynik w mm.',
                         style: TextStyle(color: kMuted, fontSize: 12, height: 1.3),
                       ),
                     ),
@@ -145,16 +145,17 @@ ASK_RECEIPT = r'''  Future<Map<String, String>?> _askReceipt() async {
             style: FilledButton.styleFrom(backgroundColor: kOrange),
             onPressed: () {
               if (barMode) {
-                final total = wmmWarehouseBarsTotal(barCount.text, barLength.text);
+                final totalMetres = wmmWarehouseBarsTotal(barCount.text, barLength.text);
+                final total = totalMetres == null ? null : totalMetres * 1000;
                 final count = double.tryParse(barCount.text.trim().replaceAll(',', '.'));
                 final length = double.tryParse(barLength.text.trim().replaceAll(',', '.'));
-                if (count == null || count <= 0 || (count - count.roundToDouble()).abs() > 0.000000001) {
+                if (count == null || !count.isFinite || count <= 0 || (count - count.roundToDouble()).abs() > 0.000000001) {
                   ScaffoldMessenger.of(dialogContext).showSnackBar(
                     const SnackBar(content: Text('Liczba sztang musi być dodatnią liczbą całkowitą.')),
                   );
                   return;
                 }
-                if (length == null || length <= 0 || total == null) {
+                if (length == null || !length.isFinite || length <= 0 || total == null || !total.isFinite) {
                   ScaffoldMessenger.of(dialogContext).showSnackBar(
                     const SnackBar(content: Text('Podaj długość sztangi większą od zera.')),
                   );
@@ -212,14 +213,14 @@ RECEIVE = r'''  Future<void> receive() async {
     final barLengthRaw = values['bar_length'] ?? '';
     final barLength = double.tryParse(barLengthRaw.replaceAll(',', '.'));
     final barSummary = barCount.isNotEmpty && barLength != null
-        ? '$barCount szt. × ${wmmWarehouseNumber(barLength)} mm = ${wmmWarehouseNumber(qty)} mm\n\n'
+        ? '$barCount szt. × ${wmmWarehouseNumber(barLength).replaceAll('.', ',')} m = ${wmmWarehouseDisplayAmount(qty, unit)}\n\n'
         : '';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Potwierdź przyjęcie'),
         content: Text(
-          '${barSummary}Dodać +${wmmWarehouseNumber(qty)}${unit.isEmpty ? '' : ' $unit'} do ${wmmWarehouseName(item)}?\n\nStan: ${wmmWarehouseNumber(before)} → ${wmmWarehouseNumber(before + qty)}${unit.isEmpty ? '' : ' $unit'}',
+          '${barSummary}Dodać +${wmmWarehouseDisplayAmount(qty, unit)} do ${wmmWarehouseName(item)}?\n\nStan: ${wmmWarehouseDisplayAmount(before, unit)} → ${wmmWarehouseDisplayAmount(before + qty, unit)}',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Anuluj')),
@@ -248,12 +249,12 @@ RECEIVE = r'''  Future<void> receive() async {
       if (!mounted) return;
       setState(() => item = Map<String, dynamic>.from(updated));
       final receiptText = barCount.isNotEmpty && barLength != null
-          ? '$barCount sztang × ${wmmWarehouseNumber(barLength)} mm = +${wmmWarehouseNumber(qty)} mm.'
-          : 'Przyjęto +${wmmWarehouseNumber(qty)}${unit.isEmpty ? '' : ' $unit'}.';
+          ? '$barCount sztang × ${wmmWarehouseNumber(barLength).replaceAll('.', ',')} m = +${wmmWarehouseDisplayAmount(qty, unit)}.'
+          : 'Przyjęto +${wmmWarehouseDisplayAmount(qty, unit)}.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '$receiptText Nowy stan: ${wmmWarehouseNumber(wmmWarehouseStock(item))}${unit.isEmpty ? '' : ' $unit'}.',
+            '$receiptText Nowy stan: ${wmmWarehouseDisplayAmount(wmmWarehouseStock(item), unit)}.',
           ),
           behavior: SnackBarBehavior.floating,
         ),

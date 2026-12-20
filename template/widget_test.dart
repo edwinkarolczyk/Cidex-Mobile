@@ -125,12 +125,21 @@ class _CorrectionApi extends WmApi {
 }
 
 void main() {
+  test('Magazyn pokazuje metry, a API zachowuje mm i jednostki sztuk', () {
+    expect(wmmWarehouseDisplayAmount(165000, 'mm'), '165 m');
+    expect(wmmWarehouseDisplayAmount(70918, 'mm'), '70,918 m');
+    expect(wmmWarehouseDisplayAmount(6, 'szt.'), '6 szt.');
+    expect(wmmWarehouseParseDisplayAmount('70,918', 'mm'), closeTo(70918, 0.000001));
+    expect(wmmWarehouseParseDisplayAmount('6', 'szt.'), 6);
+    expect(wmmWarehouseParseDisplayAmount('NaN', 'mm'), isNull);
+  });
+
   test('korekta sztang: 40 po 3 m, inna długość i walidacja', () {
     final row = wmmStocktakeBarRow('40', '3');
     final other = wmmStocktakeBarRow('2', '1,25');
     expect(row, {'count': 40, 'length_mm': 3000});
     expect(other, {'count': 2, 'length_mm': 1250});
-    expect(wmmStocktakeBarsLabel([row, other]), '40 × 3 m  +  2 × 1.25 m');
+    expect(wmmStocktakeBarsLabel([row, other]), '40 × 3 m  +  2 × 1,25 m');
     expect(wmmStocktakeBarRow('0', '3'), {'count': 0, 'length_mm': 3000});
     for (final input in ['NaN', 'Infinity', '-1', '0', '3.0005']) {
       expect(wmmStocktakeBarRow('40', input), isNull);
@@ -159,7 +168,7 @@ void main() {
     final stock = find.byKey(const ValueKey('warehouse-actual-stock'));
     await tester.enterText(stock, '86');
     await tester.pump();
-    expect(find.text('100 → 86 m (korekta -14 m)'), findsOneWidget);
+    expect(find.text('100 m → 86 m (korekta -14 m)'), findsOneWidget);
     expect(api.writes, isEmpty);
     await tester.enterText(find.widgetWithText(TextField, 'Powód korekty'), 'Przeliczenie');
     await tester.pump();
