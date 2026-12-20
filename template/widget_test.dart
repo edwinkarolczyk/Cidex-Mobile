@@ -101,14 +101,21 @@ class _CorrectionApi extends WmApi {
   };
 
   @override
-  Future<Map<String, dynamic>> adjustWarehouse(String id, double stock, double expectedStock, String reason) async {
-    writes.add([id, stock, expectedStock, reason]);
+  Future<Map<String, dynamic>> postJson(String path, Map<String, dynamic> body) async {
+    expect(path, '/api/v1/warehouse/SUR-1/adjust');
+    expect(body['request_id'], isA<String>().having((id) => id.isNotEmpty, 'not empty', true));
+    final stock = body['stock'] as double;
+    final expectedStock = body['expected_stock'] as double;
+    final reason = body['reason'] as String;
+    writes.add(['SUR-1', stock, expectedStock, reason]);
     return {
-      ...initial,
-      'stan': stock,
-      'corrections': [
-        {'stan_przed': expectedStock, 'stan_po': stock, 'user': 'Edwin', 'comment': reason},
-      ],
+      'item': {
+        ...initial,
+        'stan': stock,
+        'corrections': [
+          {'stan_przed': expectedStock, 'stan_po': stock, 'user': 'Edwin', 'comment': reason},
+        ],
+      },
     };
   }
 }
@@ -123,6 +130,7 @@ void main() {
   });
 
   testWidgets('korekta podaje stan końcowy, pokazuje różnicę i historię', (tester) async {
+    SharedPreferences.setMockInitialValues({});
     final api = _CorrectionApi();
     await tester.pumpWidget(MaterialApp(
       home: WarehouseItemScreen(api: api, initial: _CorrectionApi.initial, canCorrect: true),
