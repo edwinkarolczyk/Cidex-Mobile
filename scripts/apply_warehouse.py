@@ -860,7 +860,7 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        '${wmmWarehouseDisplayAmount(stock, unit)}',
+                        wmmWarehouseDisplayAmount(stock, unit),
                         style: const TextStyle(color: kGreen, fontWeight: FontWeight.w900, fontSize: 30),
                       ),
                       const Text('Aktualny stan', style: TextStyle(color: kMuted, fontWeight: FontWeight.w700)),
