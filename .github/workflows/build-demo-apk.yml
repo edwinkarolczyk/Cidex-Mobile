@@ -56,6 +56,7 @@ jobs:
           python scripts/apply_planned_reviews_visible_0523.py
           python scripts/apply_review_complete_inline_0524.py
           python scripts/apply_session_resume_check_0538.py
+          python scripts/apply_warehouse_catalog.py
 
       - name: Prepare stable release signing
         shell: bash
