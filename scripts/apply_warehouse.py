@@ -53,13 +53,16 @@ WAREHOUSE_API_NEW = r'''  Future<List<Map<String, dynamic>>> warehouse() async {
     String id,
     double stock,
     double expectedStock,
-    String reason,
-  ) async {
-    final path = '/api/v1/warehouse/${Uri.encodeComponent(id)}/adjust';
+    String reason, {
+    List<Map<String, int>>? bars,
+  }) async {
+    final action = bars == null ? 'adjust' : 'adjust-bars';
+    final path = '/api/v1/warehouse/${Uri.encodeComponent(id)}/$action';
     final correction = <String, dynamic>{
       'stock': stock,
       'expected_stock': expectedStock,
       'reason': reason,
+      if (bars != null) 'bars': bars,
     };
     final identityPath = '$path#correction';
     final identityBody = jsonEncode(correction);
@@ -133,6 +136,30 @@ List<Map<String, dynamic>> wmmWarehouseCorrections(Map<String, dynamic> item) {
   final result = rows.whereType<Map>().map(Map<String, dynamic>.from).toList();
   result.sort((a, b) => (b['ts'] ?? '').toString().compareTo((a['ts'] ?? '').toString()));
   return result;
+}
+
+Map<String, int>? wmmStocktakeBarRow(String countText, String metresText) {
+  final count = int.tryParse(countText.trim());
+  final parts = RegExp(r'^([0-9]{1,4})(?:[.,]([0-9]{1,3}))?$')
+      .firstMatch(metresText.trim());
+  if (count == null || count < 0 || count > 1000000 || parts == null) return null;
+  final mm = int.parse(parts.group(1)!) * 1000 +
+      int.parse((parts.group(2) ?? '').padRight(3, '0'));
+  if (mm <= 0 || mm > 1000000) return null;
+  return {'count': count, 'length_mm': mm};
+}
+
+String wmmStocktakeBarsLabel(Object? bars) {
+  if (bars is! List) return '';
+  return bars.whereType<Map>().where((row) =>
+      row['count'] is int && row['length_mm'] is int).map((row) =>
+      "${row['count']} × ${wmmWarehouseNumber((row['length_mm'] as int) / 1000)} m"
+  ).join('  +  ');
+}
+
+class _WmmStocktakeInput {
+  String count = '';
+  String metres = '';
 }
 
 String wmmWarehouseNumber(num value) {
@@ -398,7 +425,19 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
     final before = wmmWarehouseStock(item);
     final unit = wmmWarehouseUnit(item);
     final reserved = item['reserved_stock'];
+    final barMode = item['can_adjust_bars'] == true && unit.trim().toLowerCase() == 'mm';
+    final rows = <_WmmStocktakeInput>[_WmmStocktakeInput()];
+    List<Map<String, int>>? bars;
     double? counted;
+    void readBars() {
+      final parsed = rows.map((row) => wmmStocktakeBarRow(row.count, row.metres)).toList();
+      final valid = parsed.whereType<Map<String, int>>().toList();
+      final total = valid.fold<int>(0, (sum, row) => sum + row['count']! * row['length_mm']!);
+      bars = valid.length != rows.length || total > 1000000000 ||
+          (valid.length > 1 && valid.any((row) => row['count'] == 0)) ? null : valid;
+      counted = bars == null ? null : total.toDouble();
+    }
+
     String reason = '';
     bool settlementChecked = false;
     final approved = await showDialog<bool>(
@@ -416,6 +455,60 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                 children: [
                   Text('${wmmWarehouseName(item)} • $itemId'),
                   Text('Aktualny stan: ${wmmWarehouseNumber(before)} $unit'),
+                  if (barMode) ...[
+                    const SizedBox(height: 8),
+                    for (final (index, row) in rows.indexed)
+                      Padding(
+                        key: ObjectKey(row),
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(children: [
+                          Expanded(child: TextFormField(
+                            key: ValueKey('warehouse-bar-count-$index'),
+                            initialValue: row.count,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'Sztangi'),
+                            onChanged: (value) => update(() {
+                              row.count = value;
+                              readBars();
+                              settlementChecked = false;
+                            }),
+                          )),
+                          const SizedBox(width: 8),
+                          Expanded(child: TextFormField(
+                            key: ValueKey('warehouse-bar-length-$index'),
+                            initialValue: row.metres,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(labelText: 'Długość', suffixText: 'm'),
+                            onChanged: (value) => update(() {
+                              row.metres = value;
+                              readBars();
+                              settlementChecked = false;
+                            }),
+                          )),
+                          if (rows.length > 1)
+                            IconButton(
+                              tooltip: 'Usuń długość',
+                              icon: const Icon(Icons.remove_circle_outline),
+                              onPressed: () => update(() {
+                                rows.remove(row);
+                                readBars();
+                                settlementChecked = false;
+                              }),
+                            ),
+                        ]),
+                      ),
+                    TextButton.icon(
+                      onPressed: rows.length >= 30 ? null : () => update(() {
+                        rows.add(_WmmStocktakeInput());
+                        readBars();
+                        settlementChecked = false;
+                      }),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Dodaj inną długość'),
+                    ),
+                    if (bars != null)
+                      Text('${wmmStocktakeBarsLabel(bars)} = ${wmmWarehouseNumber(after! / 1000)} m'),
+                  ] else
                   TextField(
                     key: const ValueKey('warehouse-actual-stock'),
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -462,7 +555,7 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
             actions: [
               TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Anuluj')),
               FilledButton(
-                onPressed: after == null || after == before || reason.isEmpty ||
+                onPressed: after == null || (!barMode && after == before) || reason.isEmpty ||
                     (after < before && !settlementChecked)
                     ? null
                     : () => Navigator.pop(dialogContext, true),
@@ -480,7 +573,7 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
       error = '';
     });
     try {
-      final updated = await widget.api.adjustWarehouse(itemId, after, before, reason);
+      final updated = await widget.api.adjustWarehouse(itemId, after, before, reason, bars: bars);
       if (!mounted) return;
       setState(() => item = updated);
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Zapisano korektę stanu.')));
@@ -691,6 +784,14 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
     final length = (item['dlugosc'] ?? item['długość'] ?? '').toString().trim();
     final section = (item['sekcja'] ?? '').toString().trim();
     final receipts = wmmWarehouseReceipts(item);
+    Map<String, dynamic>? countedBars;
+    for (final entry in wmmWarehouseCorrections(item)) {
+      if (entry['bars'] is List) {
+        countedBars = entry;
+        break;
+      }
+    }
+    final countedLabel = wmmStocktakeBarsLabel(countedBars?['bars']);
 
     return Scaffold(
       appBar: AppBar(
@@ -734,6 +835,13 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                         style: const TextStyle(color: kGreen, fontWeight: FontWeight.w900, fontSize: 30),
                       ),
                       const Text('Aktualny stan', style: TextStyle(color: kMuted, fontWeight: FontWeight.w700)),
+                      if (countedLabel.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Text('Ostatni spis sztang: $countedLabel'),
+                        if (countedBars?['ts'] is String)
+                          Text((countedBars!['ts'] as String).replaceFirst('T', ' '),
+                              style: const TextStyle(color: kMuted)),
+                      ],
                       if (location.isNotEmpty) ...[
                         const SizedBox(height: 10),
                         Row(
@@ -826,6 +934,7 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                                 entry['ts'],
                                 entry['user'],
                                 entry['comment'],
+                                wmmStocktakeBarsLabel(entry['bars']),
                               ].whereType<String>().where((s) => s.isNotEmpty).join(' • ')),
                             ),
                         ],

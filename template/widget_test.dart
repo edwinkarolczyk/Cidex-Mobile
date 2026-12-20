@@ -102,7 +102,10 @@ class _CorrectionApi extends WmApi {
 
   @override
   Future<Map<String, dynamic>> postJson(String path, Map<String, dynamic> body) async {
-    expect(path, '/api/v1/warehouse/SUR-1/adjust');
+    final bars = body['bars'];
+    expect(path, bars == null
+        ? '/api/v1/warehouse/SUR-1/adjust'
+        : '/api/v1/warehouse/SUR-1/adjust-bars');
     expect(body['request_id'], isA<String>().having((id) => id.isNotEmpty, 'not empty', true));
     final stock = body['stock'] as double;
     final expectedStock = body['expected_stock'] as double;
@@ -113,7 +116,8 @@ class _CorrectionApi extends WmApi {
         ...initial,
         'stan': stock,
         'corrections': [
-          {'stan_przed': expectedStock, 'stan_po': stock, 'user': 'Edwin', 'comment': reason},
+          {'stan_przed': expectedStock, 'stan_po': stock, 'user': 'Edwin',
+            'comment': reason, if (bars != null) 'bars': bars},
         ],
       },
     };
@@ -121,6 +125,19 @@ class _CorrectionApi extends WmApi {
 }
 
 void main() {
+  test('korekta sztang: 40 po 3 m, inna długość i walidacja', () {
+    final row = wmmStocktakeBarRow('40', '3');
+    final other = wmmStocktakeBarRow('2', '1,25');
+    expect(row, {'count': 40, 'length_mm': 3000});
+    expect(other, {'count': 2, 'length_mm': 1250});
+    expect(wmmStocktakeBarsLabel([row, other]), '40 × 3 m  +  2 × 1.25 m');
+    expect(wmmStocktakeBarRow('0', '3'), {'count': 0, 'length_mm': 3000});
+    for (final input in ['NaN', 'Infinity', '-1', '0', '3.0005']) {
+      expect(wmmStocktakeBarRow('40', input), isNull);
+    }
+    expect(wmmStocktakeBarRow('1,5', '3'), isNull);
+  });
+
   test('stan faktyczny pozwala na zero i przecinek, odrzuca błędne wartości', () {
     expect(wmmWarehouseActualQuantity('0'), 0);
     expect(wmmWarehouseActualQuantity('86,5'), 86.5);
@@ -161,6 +178,36 @@ void main() {
     await tester.tap(history);
     await tester.pumpAndSettle();
     expect(find.text('Edwin • Przeliczenie'), findsOneWidget);
+  });
+
+  testWidgets('brygadzista zapisuje 40 sztang po 3 m', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final api = _CorrectionApi();
+    await tester.pumpWidget(MaterialApp(
+      home: WarehouseItemScreen(api: api, canCorrect: true, initial: {
+        ..._CorrectionApi.initial, 'stan': 100000, 'jednostka': 'mm',
+        'can_adjust_bars': true,
+      }),
+    ));
+    final button = find.text('Wpisz stan po przeliczeniu');
+    await tester.scrollUntilVisible(button, 150);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('warehouse-actual-stock')), findsNothing);
+    await tester.enterText(find.byKey(const ValueKey('warehouse-bar-count-0')), '40');
+    await tester.enterText(find.byKey(const ValueKey('warehouse-bar-length-0')), '3');
+    await tester.pump();
+    expect(find.text('40 × 3 m = 120 m'), findsOneWidget);
+    final reason = find.widgetWithText(TextField, 'Powód korekty');
+    await tester.ensureVisible(reason);
+    await tester.enterText(reason, 'Spis');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Zapisz korektę'));
+    await tester.pumpAndSettle();
+    expect(api.writes.single, ['SUR-1', 120000.0, 100000.0, 'Spis']);
+    final snapshot = find.text('Ostatni spis sztang: 40 × 3 m');
+    await tester.scrollUntilVisible(snapshot, 150);
+    expect(snapshot, findsOneWidget);
   });
 
   test('WMM ma klienta WM i formularz dodawania zlecenia', () {
