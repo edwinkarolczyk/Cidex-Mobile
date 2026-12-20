@@ -1,4 +1,4 @@
-# WMM 0.5.43
+# WMM 0.5.44
 name: Build WMM APK
 
 on:
@@ -95,7 +95,7 @@ jobs:
         run: flutter test test/widget_test.dart
 
       - name: Build release APK ARM64
-        run: flutter build apk --release --target-platform android-arm64 --build-name 0.5.43 --build-number 93
+        run: flutter build apk --release --target-platform android-arm64 --build-name 0.5.44 --build-number 94
 
       - name: Rename APK
         run: cp build/app/outputs/flutter-apk/app-release.apk WMM.apk
@@ -109,9 +109,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v0.5.43"
-          TITLE="WMM 0.5.43"
-          NOTES="WMM 0.5.43: spis stanu według liczby i długości sztang, np. 40 × 3 m. Tryb sztang wymaga WM z obsługą korekty sztang (gałąź stocktake-bars). Dotychczasowa korekta pozostaje dostępna na zgodnych starszych wersjach WM."
+          TAG="v0.5.44"
+          TITLE="WMM 0.5.44"
+          NOTES="WMM 0.5.44: prostsza karta surowca i stan najpierw w sztangach, z metrażem w nawiasie. Wartość przybliżona wynika z długości standardowej. Faktyczny spis według długości wymaga WM z obsługą korekty sztang (gałąź stocktake-bars)."
           for attempt in 1 2 3; do
             echo "Publikacja release - próba $attempt/3"
             if gh release view "$TAG" >/dev/null 2>&1; then
