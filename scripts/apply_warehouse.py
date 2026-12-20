@@ -188,6 +188,51 @@ String wmmWarehouseCorrectionRange(Map<String, dynamic> entry, String unit) {
   return "${display(entry['stan_przed'])} → ${display(entry['stan_po'])}";
 }
 
+String wmmWarehouseStockLabel(Map<String, dynamic> item) {
+  final stock = wmmWarehouseStock(item);
+  final unit = wmmWarehouseUnit(item);
+  final amount = wmmWarehouseDisplayAmount(stock, unit);
+  if (!wmmWarehouseIsMillimetres(unit) || !stock.isFinite || stock < 0) return amount;
+  if (stock == 0) return '0 sztang ($amount)';
+
+  final corrections = wmmWarehouseCorrections(item);
+  if (corrections.isNotEmpty) {
+    final snapshot = corrections.first;
+    final rows = snapshot['bars'];
+    final at = DateTime.tryParse(snapshot['ts']?.toString() ?? '');
+    final receipts = wmmWarehouseReceipts(item);
+    final noLaterReceipt = receipts.every((row) {
+      final time = DateTime.tryParse((row['ts'] ?? row['timestamp'] ?? '').toString());
+      return time != null && at != null && time.isBefore(at);
+    });
+    if (rows is List && rows.isNotEmpty &&
+        snapshot['stan_po'] == stock && noLaterReceipt &&
+        rows.every((row) => row is Map && row['count'] is int && row['length_mm'] is int)) {
+      final bars = rows.cast<Map>();
+      final total = bars.fold<int>(0, (sum, row) => sum + (row['count'] as int) * (row['length_mm'] as int));
+      if (total == stock) {
+        final count = bars.fold<int>(0, (sum, row) => sum + (row['count'] as int));
+        return '$count ${wmmBarCountUnit(count)} ($amount)';
+      }
+    }
+  }
+
+  final rawLength = item['dlugosc_sztangi_mm'] ?? item['dlugosc'] ?? item['długość'];
+  final length = double.tryParse(rawLength.toString().replaceAll(',', '.'));
+  if (length == null || !length.isFinite || length <= 0) return amount;
+  final equivalent = stock / length;
+  if (!equivalent.isFinite) return amount;
+  final barCount = wmmWarehouseNumber(equivalent).replaceAll('.', ',');
+  final label = equivalent % 1 == 0 ? wmmBarCountUnit(equivalent.toInt()) : 'sztangi';
+  return '≈$barCount $label ($amount)';
+}
+
+String wmmBarCountUnit(int count) {
+  if (count == 1) return 'sztanga';
+  final last = count % 10, lastTwo = count % 100;
+  return last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14) ? 'sztangi' : 'sztang';
+}
+
 String wmmWarehouseNumber(num value) {
   final number = value.toDouble();
   if (number == number.roundToDouble()) return number.toInt().toString();
@@ -293,21 +338,6 @@ class _WarehouseScreenState extends State<WarehouseScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                const Row(
-                  children: [
-                    Icon(Icons.lock_outline_rounded, color: kGreen, size: 18),
-                    SizedBox(width: 7),
-                    Expanded(
-                      child: Text(
-                        'Kartoteka surowca jest tylko do odczytu. WMM może wyłącznie przyjąć dostawę do istniejącej pozycji.',
-                        style: TextStyle(color: kMuted, fontSize: 12, height: 1.3),
-                      ),
-                    ),
-                    WmmHelpIcon(
-                      text: 'Z telefonu nie zmienisz nazwy, kodu, wymiaru ani jednostki surowca. Nowe surowce i edycję kartoteki wykonuje się tylko w desktopowym Warsztat Menager.',
-                    ),
-                  ],
-                ),
               ],
             ),
           ),
@@ -329,8 +359,6 @@ class _WarehouseScreenState extends State<WarehouseScreen> {
                                 final item = rows[index];
                                 final id = wmmWarehouseItemId(item);
                                 final name = wmmWarehouseName(item);
-                                final unit = wmmWarehouseUnit(item);
-                                final stock = wmmWarehouseStock(item);
                                 final location = wmmWarehouseLocation(item);
                                 final size = (item['rozmiar'] ?? '').toString().trim();
                                 return Material(
@@ -370,12 +398,13 @@ class _WarehouseScreenState extends State<WarehouseScreen> {
                                                 Text(name.isEmpty ? id : name, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
                                                 const SizedBox(height: 3),
                                                 Text(
-                                                  [id, size].where((value) => value.isNotEmpty).join(' • '),
+                                                  [id, if (size.isNotEmpty && !name.toLowerCase().contains(size.toLowerCase())) size]
+                                                      .where((value) => value.isNotEmpty).join(' • '),
                                                   style: const TextStyle(color: kMuted, fontSize: 12),
                                                 ),
                                                 const SizedBox(height: 8),
                                                 Text(
-                                                  'Stan: ${wmmWarehouseDisplayAmount(stock, unit)}',
+                                                  'Stan: ${wmmWarehouseStockLabel(item)}',
                                                   style: const TextStyle(color: kGreen, fontWeight: FontWeight.w900, fontSize: 15),
                                                 ),
                                                 if (location.isNotEmpty) ...[
@@ -803,7 +832,6 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
   Widget build(BuildContext context) {
     final name = wmmWarehouseName(item);
     final unit = wmmWarehouseUnit(item);
-    final stock = wmmWarehouseStock(item);
     final location = wmmWarehouseLocation(item);
     final kind = (item['rodzaj'] ?? item['typ'] ?? '').toString().trim();
     final size = (item['rozmiar'] ?? '').toString().trim();
@@ -860,7 +888,7 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        wmmWarehouseDisplayAmount(stock, unit),
+                        wmmWarehouseStockLabel(item),
                         style: const TextStyle(color: kGreen, fontWeight: FontWeight.w900, fontSize: 30),
                       ),
                       const Text('Aktualny stan', style: TextStyle(color: kMuted, fontWeight: FontWeight.w700)),
@@ -885,34 +913,6 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                RoundedCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Row(
-                        children: [
-                          Expanded(child: Text('Kartoteka surowca — tylko odczyt', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16))),
-                          WmmHelpIcon(
-                            text: 'Te dane pochodzą z Warsztat Menager i nie są edytowalne w telefonie. Dzięki temu przyjęcie dostawy nie zmieni przypadkiem kartoteki surowca.',
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      _info('Kod / ID', id),
-                      _info('Nazwa', name),
-                      if (kind.isNotEmpty) _info('Rodzaj', kind),
-                      if (size.isNotEmpty) _info('Rozmiar', size),
-                      if (length.isNotEmpty) _info('Długość', length),
-                      _info(
-                        'Jednostka',
-                        unit.isEmpty ? 'Brak w kartotece' : unit,
-                        help: 'Jednostka jest pobierana z WM i pozostaje niezmienna podczas przyjęcia. Wpisujesz wyłącznie ilość w tej jednostce.',
-                      ),
-                      if (section.isNotEmpty) _info('Sekcja', section),
-                      _info('Lokalizacja', location.isEmpty ? 'Brak lokalizacji' : location),
-                    ],
-                  ),
-                ),
                 const SizedBox(height: 12),
                 SizedBox(
                   height: 60,
@@ -938,7 +938,6 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                WarehouseReceiptHistory(receipts: receipts, unit: unit),
                 if (widget.canCorrect && item['can_adjust_stock'] == true) ...[
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
@@ -947,6 +946,32 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                     label: const Text('Wpisz stan po przeliczeniu'),
                   ),
                 ],
+                const SizedBox(height: 12),
+                RoundedCard(
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: const Text('Szczegóły surowca'),
+                      children: [
+                        _info('Kod / ID', id),
+                        _info('Nazwa', name),
+                        if (kind.isNotEmpty) _info('Rodzaj', kind),
+                        if (size.isNotEmpty) _info('Rozmiar', size),
+                        if (length.isNotEmpty) _info('Długość', length),
+                        _info(
+                          'Jednostka',
+                          unit.isEmpty ? 'Brak w kartotece' : unit,
+                          help: 'Jednostka jest pobierana z WM i pozostaje niezmienna podczas przyjęcia. Wpisujesz wyłącznie ilość w tej jednostce.',
+                        ),
+                        if (section.isNotEmpty) _info('Sekcja', section),
+                        _info('Lokalizacja', location.isEmpty ? 'Brak lokalizacji' : location),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                WarehouseReceiptHistory(receipts: receipts, unit: unit),
                 if (item['corrections'] is List)
                   RoundedCard(
                     child: Material(

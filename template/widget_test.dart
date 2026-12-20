@@ -125,6 +125,23 @@ class _CorrectionApi extends WmApi {
 }
 
 void main() {
+  test('lista najpierw pokazuje sztangi, a metry w nawiasie', () {
+    final item = <String, dynamic>{'stan': 165000, 'jednostka': 'mm', 'dlugosc': 6000};
+    expect(wmmWarehouseStockLabel(item), '≈27,5 sztangi (165 m)');
+    expect(wmmWarehouseStockLabel({...item, 'stan': 0}), '0 sztang (0 m)');
+    expect(wmmWarehouseStockLabel({...item, 'dlugosc': 0}), '165 m');
+    expect(wmmWarehouseStockLabel({'stan': 25, 'jednostka': 'szt.'}), '25 szt.');
+    final counted = {...item, 'stan': 120000, 'corrections': [
+      {'stan_po': 120000, 'ts': '2026-12-20T12:05:00Z',
+       'bars': [{'count': 40, 'length_mm': 3000}]},
+    ]};
+    expect(wmmWarehouseStockLabel(counted), '40 sztang (120 m)');
+    expect(wmmWarehouseStockLabel({...counted, 'stan': 126000}), '≈21 sztang (126 m)');
+    expect(wmmWarehouseStockLabel({...counted, 'receipts': [
+      {'ts': '2026-12-20T12:06:00Z'},
+    ]}), '≈20 sztang (120 m)');
+  });
+
   test('Magazyn pokazuje metry, a API zachowuje mm i jednostki sztuk', () {
     expect(wmmWarehouseDisplayAmount(165000, 'mm'), '165 m');
     expect(wmmWarehouseDisplayAmount(70918, 'mm'), '70,918 m');
