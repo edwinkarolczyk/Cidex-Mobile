@@ -206,7 +206,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.writes.single, ['SUR-1', 120000.0, 100000.0, 'Spis']);
     final snapshot = find.text('Ostatni spis sztang: 40 × 3 m');
-    await tester.scrollUntilVisible(snapshot, 150);
+    tester.state<ScrollableState>(find.byType(Scrollable).first).position.jumpTo(0);
+    await tester.pumpAndSettle();
     expect(snapshot, findsOneWidget);
   });
 
