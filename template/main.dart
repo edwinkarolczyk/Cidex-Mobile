@@ -74,7 +74,7 @@ class CidexApi {
   final String token;
 
   static const String _pendingWriteStorageKey = 'wmm_pending_requests_v2';
-  static Future<void> _pendingWriteGate = Future<void>.value();
+  static Future<void>? _pendingWriteGate;
 
   Map<String, String> get headers => {
         'Accept': 'application/json',
@@ -89,11 +89,14 @@ class CidexApi {
   Future<T> _withPendingWriteLock<T>(Future<T> Function() body) async {
     final previous = _pendingWriteGate;
     final released = Completer<void>();
-    _pendingWriteGate = released.future;
-    await previous;
+    final tail = released.future;
+    _pendingWriteGate = tail;
     try {
+      if (previous != null) await previous;
       return await body();
     } finally {
+      // Keep only active writes in the queue, not a completed Future.
+      if (identical(_pendingWriteGate, tail)) _pendingWriteGate = null;
       released.complete();
     }
   }

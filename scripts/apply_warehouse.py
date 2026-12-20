@@ -812,21 +812,24 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                 ],
                 if (item['corrections'] is List)
                   RoundedCard(
-                    child: ExpansionTile(
-                      title: const Text('Historia korekt'),
-                      children: [
-                        if (wmmWarehouseCorrections(item).isEmpty)
-                          const ListTile(title: Text('Brak korekt')),
-                        for (final entry in wmmWarehouseCorrections(item))
-                          ListTile(
-                            title: Text("${entry['stan_przed']} → ${entry['stan_po']} $unit"),
-                            subtitle: Text([
-                              entry['ts'],
-                              entry['user'],
-                              entry['comment'],
-                            ].whereType<String>().where((s) => s.isNotEmpty).join(' • ')),
-                          ),
-                      ],
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: ExpansionTile(
+                        title: const Text('Historia korekt'),
+                        children: [
+                          if (wmmWarehouseCorrections(item).isEmpty)
+                            const ListTile(title: Text('Brak korekt')),
+                          for (final entry in wmmWarehouseCorrections(item))
+                            ListTile(
+                              title: Text("${entry['stan_przed']} → ${entry['stan_po']} $unit"),
+                              subtitle: Text([
+                                entry['ts'],
+                                entry['user'],
+                                entry['comment'],
+                              ].whereType<String>().where((s) => s.isNotEmpty).join(' • ')),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 if (error.isNotEmpty) ...[
@@ -861,67 +864,70 @@ class WarehouseReceiptHistory extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return RoundedCard(
-      child: ExpansionTile(
-        tilePadding: EdgeInsets.zero,
-        childrenPadding: const EdgeInsets.only(top: 4),
-        leading: const Icon(Icons.history_rounded, color: kOrange),
-        title: const Text('Historia przyjęć', style: TextStyle(fontWeight: FontWeight.w900)),
-        subtitle: Text('${receipts.length} wpisów', style: const TextStyle(color: kMuted)),
-        children: receipts.isEmpty
-            ? const [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: EdgeInsets.only(bottom: 8),
-                    child: Text('Brak zapisanych przyjęć.', style: TextStyle(color: kMuted)),
+      child: Material(
+        type: MaterialType.transparency,
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(top: 4),
+          leading: const Icon(Icons.history_rounded, color: kOrange),
+          title: const Text('Historia przyjęć', style: TextStyle(fontWeight: FontWeight.w900)),
+          subtitle: Text('${receipts.length} wpisów', style: const TextStyle(color: kMuted)),
+          children: receipts.isEmpty
+              ? const [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Text('Brak zapisanych przyjęć.', style: TextStyle(color: kMuted)),
+                    ),
                   ),
-                ),
-              ]
-            : receipts.map((row) {
-                final qtyRaw = row['qty'] ?? row['ilosc'] ?? 0;
-                final qty = qtyRaw is num
-                    ? qtyRaw.toDouble()
-                    : double.tryParse(qtyRaw.toString().replaceAll(',', '.')) ?? 0;
-                final when = (row['ts'] ?? row['timestamp'] ?? row['data'] ?? '').toString().trim();
-                final who = (row['user'] ?? row['kto'] ?? '').toString().trim();
-                final document = (row['document'] ?? row['dokument'] ?? '').toString().trim();
-                final supplier = (row['supplier'] ?? row['dostawca'] ?? '').toString().trim();
-                final note = (row['comment'] ?? row['uwaga'] ?? '').toString().trim();
-                final rowUnit = (row['jednostka'] ?? unit).toString().trim();
-                final details = [document, supplier, note].where((value) => value.isNotEmpty).join(' • ');
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Padding(
-                        padding: EdgeInsets.only(top: 4),
-                        child: Icon(Icons.add_circle_rounded, color: kGreen, size: 18),
-                      ),
-                      const SizedBox(width: 9),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '+${wmmWarehouseNumber(qty)}${rowUnit.isEmpty ? '' : ' $rowUnit'}',
-                              style: const TextStyle(color: kGreen, fontWeight: FontWeight.w900),
-                            ),
-                            Text(
-                              [who, when].where((value) => value.isNotEmpty).join(' • '),
-                              style: const TextStyle(color: kMuted, fontSize: 12),
-                            ),
-                            if (details.isNotEmpty) ...[
-                              const SizedBox(height: 3),
-                              Text(details, style: const TextStyle(color: Color(0xFFD3D7DC), fontSize: 12)),
-                            ],
-                          ],
+                ]
+              : receipts.map((row) {
+                  final qtyRaw = row['qty'] ?? row['ilosc'] ?? 0;
+                  final qty = qtyRaw is num
+                      ? qtyRaw.toDouble()
+                      : double.tryParse(qtyRaw.toString().replaceAll(',', '.')) ?? 0;
+                  final when = (row['ts'] ?? row['timestamp'] ?? row['data'] ?? '').toString().trim();
+                  final who = (row['user'] ?? row['kto'] ?? '').toString().trim();
+                  final document = (row['document'] ?? row['dokument'] ?? '').toString().trim();
+                  final supplier = (row['supplier'] ?? row['dostawca'] ?? '').toString().trim();
+                  final note = (row['comment'] ?? row['uwaga'] ?? '').toString().trim();
+                  final rowUnit = (row['jednostka'] ?? unit).toString().trim();
+                  final details = [document, supplier, note].where((value) => value.isNotEmpty).join(' • ');
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(top: 4),
+                          child: Icon(Icons.add_circle_rounded, color: kGreen, size: 18),
                         ),
-                      ),
-                    ],
-                  ),
-                );
-              }).toList(),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '+${wmmWarehouseNumber(qty)}${rowUnit.isEmpty ? '' : ' $rowUnit'}',
+                                style: const TextStyle(color: kGreen, fontWeight: FontWeight.w900),
+                              ),
+                              Text(
+                                [who, when].where((value) => value.isNotEmpty).join(' • '),
+                                style: const TextStyle(color: kMuted, fontSize: 12),
+                              ),
+                              if (details.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Text(details, style: const TextStyle(color: Color(0xFFD3D7DC), fontSize: 12)),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+        ),
       ),
     );
   }
