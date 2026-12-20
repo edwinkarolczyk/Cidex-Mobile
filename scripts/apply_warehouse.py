@@ -222,6 +222,7 @@ String wmmWarehouseStockLabel(Map<String, dynamic> item) {
   if (length == null || !length.isFinite || length <= 0) return amount;
   final equivalent = stock / length;
   if (!equivalent.isFinite) return amount;
+  if (equivalent < 1) return '<1 sztangi ($amount)';
   final barCount = wmmWarehouseNumber(equivalent).replaceAll('.', ',');
   final label = equivalent % 1 == 0 ? wmmBarCountUnit(equivalent.toInt()) : 'sztangi';
   return '≈$barCount $label ($amount)';
@@ -923,21 +924,6 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                     label: const Text('PRZYJMIJ MATERIAŁ', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
                   ),
                 ),
-                const SizedBox(height: 8),
-                const Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Przyjęcie tylko zwiększa stan istniejącej pozycji.',
-                        style: TextStyle(color: kMuted, fontSize: 12),
-                      ),
-                    ),
-                    WmmHelpIcon(
-                      text: 'Każde przyjęcie zapisuje ilość, użytkownika i czas w historii Magazynu. Aby wpisać ilość po przeliczeniu, użyj osobnej korekty stanu.',
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
                 if (widget.canCorrect && item['can_adjust_stock'] == true) ...[
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
@@ -966,6 +952,21 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                         ),
                         if (section.isNotEmpty) _info('Sekcja', section),
                         _info('Lokalizacja', location.isEmpty ? 'Brak lokalizacji' : location),
+                        const SizedBox(height: 8),
+                        const Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Przyjęcie tylko zwiększa stan istniejącej pozycji.',
+                                style: TextStyle(color: kMuted, fontSize: 12),
+                              ),
+                            ),
+                            WmmHelpIcon(
+                              text: 'Każde przyjęcie zapisuje ilość, użytkownika i czas w historii Magazynu. Aby wpisać ilość po przeliczeniu, użyj osobnej korekty stanu.',
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
                       ],
                     ),
                   ),

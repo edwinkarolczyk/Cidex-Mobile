@@ -129,6 +129,7 @@ void main() {
     final item = <String, dynamic>{'stan': 165000, 'jednostka': 'mm', 'dlugosc': 6000};
     expect(wmmWarehouseStockLabel(item), '≈27,5 sztangi (165 m)');
     expect(wmmWarehouseStockLabel({...item, 'stan': 0}), '0 sztang (0 m)');
+    expect(wmmWarehouseStockLabel({...item, 'stan': 2}), '<1 sztangi (0,002 m)');
     expect(wmmWarehouseStockLabel({...item, 'dlugosc': 0}), '165 m');
     expect(wmmWarehouseStockLabel({'stan': 25, 'jednostka': 'szt.'}), '25 szt.');
     final counted = {...item, 'stan': 120000, 'corrections': [
