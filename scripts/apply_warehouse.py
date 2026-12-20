@@ -400,6 +400,7 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
     final reserved = item['reserved_stock'];
     double? counted;
     String reason = '';
+    bool settlementChecked = false;
     final approved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -419,7 +420,10 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                     key: const ValueKey('warehouse-actual-stock'),
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(labelText: 'Stan faktyczny', suffixText: unit),
-                    onChanged: (value) => update(() => counted = wmmWarehouseActualQuantity(value)),
+                    onChanged: (value) => update(() {
+                      counted = wmmWarehouseActualQuantity(value);
+                      settlementChecked = false;
+                    }),
                   ),
                   TextField(
                     decoration: const InputDecoration(labelText: 'Powód korekty'),
@@ -437,13 +441,29 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                       style: const TextStyle(color: kRed),
                     ),
                   const Text('Korekta nie zmienia rezerwacji zleceń.'),
+                  if (after != null && after < before) ...[
+                    const Text(
+                      'Jeśli zużycie ujęte w spisie czeka w WM na rozliczenie, '
+                      'anuluj korektę, rozlicz je i odśwież stan. '
+                      'Inaczej materiał może zostać odjęty drugi raz.',
+                    ),
+                    CheckboxListTile(
+                      key: const ValueKey('warehouse-settlement-checked'),
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: settlementChecked,
+                      title: const Text('Sprawdzono rozliczenie zużycia ujętego w spisie'),
+                      onChanged: (value) => update(() => settlementChecked = value == true),
+                    ),
+                  ],
                 ],
               ),
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Anuluj')),
               FilledButton(
-                onPressed: after == null || after == before || reason.isEmpty
+                onPressed: after == null || after == before || reason.isEmpty ||
+                    (after < before && !settlementChecked)
                     ? null
                     : () => Navigator.pop(dialogContext, true),
                 child: const Text('Zapisz korektę'),

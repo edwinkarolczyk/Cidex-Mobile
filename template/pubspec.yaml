@@ -1,7 +1,7 @@
 name: cidex_mobile
 description: Warsztat Menager Mobile (WMM) - aplikacja Android do bezpośredniej współpracy z Warsztat Menager
 publish_to: "none"
-version: 0.5.41+91
+version: 0.5.42+92
 
 environment:
   sdk: ">=3.3.0 <4.0.0"

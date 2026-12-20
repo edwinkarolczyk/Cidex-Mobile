@@ -138,7 +138,14 @@ void main() {
     expect(api.writes, isEmpty);
     await tester.enterText(find.widgetWithText(TextField, 'Powód korekty'), 'Przeliczenie');
     await tester.pump();
-    await tester.tap(find.text('Zapisz korektę'));
+    final save = find.widgetWithText(FilledButton, 'Zapisz korektę');
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    final checked = find.byKey(const ValueKey('warehouse-settlement-checked'));
+    await tester.ensureVisible(checked);
+    await tester.tap(checked);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+    await tester.tap(save);
     await tester.pumpAndSettle();
     expect(api.writes.single, ['SUR-1', 86.0, 100.0, 'Przeliczenie']);
     final history = find.text('Historia korekt');
