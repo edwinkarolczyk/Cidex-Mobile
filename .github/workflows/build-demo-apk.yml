@@ -1,4 +1,4 @@
-# WMM 0.5.44
+# WMM 0.5.45
 name: Build WMM APK
 
 on:
@@ -96,7 +96,7 @@ jobs:
         run: flutter test test/widget_test.dart
 
       - name: Build release APK ARM64
-        run: flutter build apk --release --target-platform android-arm64 --build-name 0.5.44 --build-number 94
+        run: flutter build apk --release --target-platform android-arm64 --build-name 0.5.45 --build-number 95
 
       - name: Rename APK
         run: cp build/app/outputs/flutter-apk/app-release.apk WMM.apk
@@ -110,9 +110,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v0.5.44"
-          TITLE="WMM 0.5.44"
-          NOTES="WMM 0.5.44: prostsza karta surowca i stan najpierw w sztangach, z metrażem w nawiasie. Wartość przybliżona wynika z długości standardowej. Faktyczny spis według długości wymaga WM z obsługą korekty sztang (gałąź stocktake-bars)."
+          TAG="v0.5.45"
+          TITLE="WMM 0.5.45"
+          NOTES="WMM 0.5.45: Dodaj surowiec w Magazynie jako brygadzista. Karta trafia do wspólnej kartoteki Planisty. Funkcja wymaga WM z obsługą tworzenia surowców z WMM."
           for attempt in 1 2 3; do
             echo "Publikacja release - próba $attempt/3"
             if gh release view "$TAG" >/dev/null 2>&1; then
