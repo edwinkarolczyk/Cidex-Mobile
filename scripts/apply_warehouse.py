@@ -481,8 +481,17 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
     final before = wmmWarehouseStock(item);
     final unit = wmmWarehouseUnit(item);
     final reserved = item['reserved_stock'];
-    final barMode = item['can_adjust_bars'] == true && unit.trim().toLowerCase() == 'mm';
-    final rows = <_WmmStocktakeInput>[_WmmStocktakeInput()];
+    final canCountBars = item['can_adjust_bars'] == true && wmmWarehouseIsMillimetres(unit);
+    var barMode = canCountBars;
+    String measured = '';
+    final rawLength = item['dlugosc_sztangi_mm'] ?? item['dlugosc'] ?? item['długość'];
+    final catalogLength = double.tryParse(rawLength.toString().replaceAll(',', '.'));
+    final rows = <_WmmStocktakeInput>[
+      _WmmStocktakeInput()..metres = catalogLength != null && catalogLength.isFinite &&
+              catalogLength > 0 && catalogLength <= 1000000
+          ? wmmWarehouseNumber(catalogLength / 1000).replaceAll('.', ',')
+          : '',
+    ];
     List<Map<String, int>>? bars;
     double? counted;
     void readBars() {
@@ -511,6 +520,26 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                 children: [
                   Text('${wmmWarehouseName(item)} • $itemId'),
                   Text('Aktualny stan: ${wmmWarehouseDisplayAmount(before, unit)}'),
+                  if (canCountBars) ...[
+                    const SizedBox(height: 8),
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(value: true, label: Text('Sztangi')),
+                        ButtonSegment(value: false, label: Text('Metry')),
+                      ],
+                      selected: {barMode},
+                      onSelectionChanged: (choice) => update(() {
+                        barMode = choice.single;
+                        settlementChecked = false;
+                        if (barMode) {
+                          readBars();
+                        } else {
+                          bars = null;
+                          counted = wmmWarehouseParseDisplayAmount(measured, unit);
+                        }
+                      }),
+                    ),
+                  ],
                   if (barMode) ...[
                     const SizedBox(height: 8),
                     for (final (index, row) in rows.indexed)
@@ -565,11 +594,13 @@ class _WarehouseItemScreenState extends State<WarehouseItemScreen> {
                     if (bars != null)
                       Text('${wmmStocktakeBarsLabel(bars)} = ${wmmWarehouseDisplayAmount(after!, unit)}'),
                   ] else
-                  TextField(
+                  TextFormField(
                     key: const ValueKey('warehouse-actual-stock'),
+                    initialValue: measured,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(labelText: 'Stan faktyczny', suffixText: wmmWarehouseIsMillimetres(unit) ? 'm' : unit),
                     onChanged: (value) => update(() {
+                      measured = value;
                       counted = wmmWarehouseParseDisplayAmount(value, unit);
                       settlementChecked = false;
                     }),
