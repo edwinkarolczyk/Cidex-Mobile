@@ -1039,6 +1039,37 @@ List<Map<String, dynamic>> wmmPlanistaSemiproducts(Map<String, dynamic> order) {
   return raw.whereType<Map>().map(Map<String, dynamic>.from).toList();
 }
 
+Map<String, dynamic> wmmPlanistaMergeOperationResult(
+  Map<String, dynamic> previous,
+  Map<String, dynamic> updated,
+) {
+  final merged = {...previous, ...updated};
+  if (updated['wmm_polprodukty'] is! List) return merged;
+
+  const photoKey = 'wmm_polprodukt_jpeg';
+  final previousPhotos = <String, String>{};
+  for (final semi in wmmPlanistaSemiproducts(previous)) {
+    final code = (semi['kod'] ?? '').toString();
+    final photo = semi[photoKey];
+    if (code.isNotEmpty && photo is String && photo.isNotEmpty) {
+      previousPhotos[code] = photo;
+    }
+  }
+  if (previousPhotos.isEmpty) return merged;
+
+  // POST zawiera aktualny postęp, ale nie musi ponownie wysyłać zdjęć z GET.
+  final semis = wmmPlanistaSemiproducts(updated);
+  for (final semi in semis) {
+    final code = (semi['kod'] ?? '').toString();
+    final photo = previousPhotos[code];
+    if (photo != null && !semi.containsKey(photoKey)) {
+      semi[photoKey] = photo;
+    }
+  }
+  merged['wmm_polprodukty'] = semis;
+  return merged;
+}
+
 List<Map<String, dynamic>> wmmPlanistaOperations(Map<String, dynamic> semi) {
   final raw = semi['operacje'];
   if (raw is! List) return const [];
@@ -1236,7 +1267,7 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
       );
       if (!mounted) return;
       setState(() {
-        order = {...order, ...updated};
+        order = wmmPlanistaMergeOperationResult(order, updated);
         if (selectedPart > wmmPlanistaParts(order).length) selectedPart = 0;
       });
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1365,13 +1396,12 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
     );
   }
 
-  Widget? productPicture() {
-    final encoded = order['wmm_produkt_jpeg'];
+  Widget? orderPicture(Object? encoded, {required String label}) {
     if (encoded is! String || encoded.isEmpty || encoded.length > 87400) return null;
     try {
       final bytes = base64Decode(encoded);
       return Semantics(
-        label: 'Zdjęcie produktu. Stuknij, aby powiększyć.',
+        label: '$label. Stuknij, aby powiększyć.',
         child: InkWell(
           onTap: () => showDialog<void>(
             context: context,
@@ -1413,6 +1443,10 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
     final barMm = double.tryParse((material['dlugosc_sztangi_mm'] ?? 0).toString()) ?? 0;
     final barsNeeded = material['sztangi_potrzebne'];
     final code = (semi['kod'] ?? semi['nazwa'] ?? '').toString();
+    final picture = orderPicture(
+      semi['wmm_polprodukt_jpeg'],
+      label: 'Zdjęcie półproduktu: ${semi['nazwa'] ?? code}',
+    );
 
     Widget details() {
       return Column(
@@ -1547,42 +1581,49 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: () {
-              if (code.isEmpty) return;
-              setState(() {
-                if (collapsedSemis.contains(code)) {
-                  collapsedSemis.remove(code);
-                } else {
-                  collapsedSemis.add(code);
-                }
-              });
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+          Row(
+            children: [
+              if (picture != null) ...[picture, const SizedBox(width: 8)],
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () {
+                    if (code.isEmpty) return;
+                    setState(() {
+                      if (collapsedSemis.contains(code)) {
+                        collapsedSemis.remove(code);
+                      } else {
+                        collapsedSemis.add(code);
+                      }
+                    });
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
                       children: [
-                        Text(
-                          '${semi['nazwa'] ?? semi['kod'] ?? 'Półprodukt'}',
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${semi['nazwa'] ?? semi['kod'] ?? 'Półprodukt'}',
+                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                              ),
+                              const SizedBox(height: 3),
+                              Text('${semi['kod'] ?? '—'}', style: const TextStyle(color: kMuted, fontSize: 12)),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 3),
-                        Text('${semi['kod'] ?? '—'}', style: const TextStyle(color: kMuted, fontSize: 12)),
+                        Icon(
+                          expanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+                          color: kMuted,
+                        ),
                       ],
                     ),
                   ),
-                  Icon(
-                    expanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                    color: kMuted,
-                  ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
           const SizedBox(height: 8),
           Text(
@@ -1617,7 +1658,10 @@ class _PlanistaOrderScreenState extends State<PlanistaOrderScreen> {
     final parts = wmmPlanistaParts(order);
     final part = selectedPart > 0 && selectedPart <= parts.length ? parts[selectedPart - 1] : null;
     final semis = part == null ? wmmPlanistaSemiproducts(order) : wmmPlanistaPartSemis(order, part);
-    final picture = productPicture();
+    final picture = orderPicture(
+      order['wmm_produkt_jpeg'],
+      label: 'Zdjęcie produktu',
+    );
     return Scaffold(
       appBar: AppBar(
         title: Text('Zlecenie $orderId'),

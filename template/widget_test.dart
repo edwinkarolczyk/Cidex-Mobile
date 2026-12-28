@@ -39,6 +39,29 @@ class _PartsTestApi extends WmApi {
   Future<Map<String, dynamic>> orderDetail(String id) async => _partsFixture;
 }
 
+class _SemiPhotoTestApi extends WmApi {
+  _SemiPhotoTestApi()
+      : super(const ApiConfig(baseUrl: 'http://localhost:8765', token: 'test'));
+
+  // JPEG 16 × 12 używany wyłącznie przez atrapę API.
+  String? image =
+      '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRof'
+      'Hh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIR'
+      'whMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/'
+      'wAARCAAMABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAA'
+      'AAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/'
+      '2gAMAwEAAhEDEQA/AJQD4F//2Q==';
+
+  @override
+  Future<Map<String, dynamic>> orderDetail(String id) async => {
+    ..._partsFixture,
+    'wmm_polprodukty': [
+      for (final semi in wmmPlanistaSemiproducts(_partsFixture))
+        {...semi, if (image != null) 'wmm_polprodukt_jpeg': image},
+    ],
+  };
+}
+
 class _BatchWriteTestApi extends WmApi {
   _BatchWriteTestApi() : super(const ApiConfig(baseUrl: 'http://localhost:8765', token: 'test'));
 
@@ -582,6 +605,69 @@ void main() {
     expect(find.text('Partia 2/2: 400 szt.'), findsOneWidget);
     expect(find.byType(CheckboxListTile), findsNothing);
     expect(find.text('Ilość: 800'), findsNothing);
+  });
+
+  test('Po zapisaniu operacji zdjęcie pozostaje przy właściwym półprodukcie', () {
+    const photoKey = 'wmm_polprodukt_jpeg';
+    final old = {
+      'wmm_polprodukty': [
+        {'kod': 'P1', photoKey: 'zdjecie-p1', 'wykonano': 0},
+        {'kod': 'P2', photoKey: 'zdjecie-p2', 'wykonano': 0},
+        {'kod': 'P4', photoKey: 'zdjecie-p4', 'wykonano': 0},
+      ],
+    };
+    final updated = {
+      'wmm_polprodukty': [
+        {'kod': 'P2', 'wykonano': 1},
+        {'kod': 'P3', 'wykonano': 0},
+        {'kod': 'P1', photoKey: null, 'wykonano': 2},
+      ],
+    };
+    final merged = wmmPlanistaSemiproducts(
+      wmmPlanistaMergeOperationResult(old, updated),
+    );
+    expect(merged, [
+      {'kod': 'P2', photoKey: 'zdjecie-p2', 'wykonano': 1},
+      {'kod': 'P3', 'wykonano': 0},
+      {'kod': 'P1', photoKey: null, 'wykonano': 2},
+    ]);
+  });
+
+  testWidgets('Zdjęcie półproduktu działa na całym zleceniu i w partii', (tester) async {
+    final api = _SemiPhotoTestApi();
+    await tester.pumpWidget(MaterialApp(
+      home: PlanistaOrderScreen(api: api, initial: _partsFixture),
+    ));
+    await tester.pumpAndSettle();
+    final picture = find.byType(Image);
+    expect(picture, findsOneWidget);
+    await tester.ensureVisible(picture);
+    await tester.tap(picture);
+    await tester.pumpAndSettle();
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    Navigator.of(tester.element(find.byType(Dialog))).pop();
+    await tester.pumpAndSettle();
+
+    final picker = find.byKey(const ValueKey('wmm_part_picker'));
+    await tester.ensureVisible(picker);
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Partia 2/2 · 400 szt.').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Partia 2/2: 400 szt.'), findsOneWidget);
+    expect(picture, findsOneWidget);
+
+    api.image = '%%invalid%%';
+    await tester.tap(find.byTooltip('Odśwież'));
+    await tester.pumpAndSettle();
+    expect(find.text('Płaskownik'), findsOneWidget);
+    expect(picture, findsNothing);
+
+    api.image = null;
+    await tester.tap(find.byTooltip('Odśwież'));
+    await tester.pumpAndSettle();
+    expect(find.text('Płaskownik'), findsOneWidget);
+    expect(picture, findsNothing);
   });
 
   testWidgets('WMM odhacza operację tylko w wybranej partii', (tester) async {
