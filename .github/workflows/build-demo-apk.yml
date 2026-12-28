@@ -1,4 +1,4 @@
-# WMM 0.5.46
+# WMM 0.5.47
 name: Build WMM APK
 
 on:
@@ -96,7 +96,7 @@ jobs:
         run: flutter test test/widget_test.dart
 
       - name: Build release APK ARM64
-        run: flutter build apk --release --target-platform android-arm64 --build-name 0.5.46 --build-number 96
+        run: flutter build apk --release --target-platform android-arm64 --build-name 0.5.47 --build-number 97
 
       - name: Rename APK
         run: cp build/app/outputs/flutter-apk/app-release.apk WMM.apk
@@ -110,9 +110,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v0.5.46"
-          TITLE="WMM 0.5.46"
-          NOTES="WMM 0.5.46: Zdjęcia półproduktów z kartoteki WM w całym zleceniu i każdej partii. Miniaturę można powiększyć; zdjęcie pozostaje widoczne po zapisie operacji. Zdjęcia półproduktów wymagają nowszej wersji WM z obsługą zdjęć w API."
+          TAG="v0.5.47"
+          TITLE="WMM 0.5.47"
+          NOTES="WMM 0.5.47: Przyjęcie sztang z wyborem mm lub m, długością z kartoteki i podglądem sumy przed zapisem. Dotychczasowe stany nie są przeliczane automatycznie. Zdjęcia produktów i półproduktów pozostają w widoku zlecenia."
           for attempt in 1 2 3; do
             echo "Publikacja release - próba $attempt/3"
             if gh release view "$TAG" >/dev/null 2>&1; then
