@@ -147,7 +147,67 @@ class _CorrectionApi extends WmApi {
   }
 }
 
+class _StockChecksApi extends WmApi {
+  _StockChecksApi({this.stale = false}) : super(const ApiConfig(baseUrl: 'http://localhost:8765', token: 'test'));
+
+  final bool stale;
+  int loads = 0;
+  bool done = false;
+  final writes = <List<String>>[];
+
+  @override
+  Future<Map<String, dynamic>> warehouseChecks() async {
+    loads++;
+    return {
+      'ok': true, 'days': 14,
+      'items': [
+        if (!done) {
+          'id': 'SR1', 'nazwa': 'Profil', 'jednostka': 'mm',
+          'stan': 6000, 'dlugosc_sztangi_mm': 3000,
+          'priority': true, 'revision': loads == 1 ? 'r1' : 'r2',
+        },
+      ],
+    };
+  }
+
+  @override
+  Future<void> confirmWarehouseCheck(String id, String revision) async {
+    writes.add([id, revision]);
+    if (stale) throw ApiException('Zmiana stanu', statusCode: 409);
+    done = true;
+  }
+}
+
 void main() {
+  testWidgets('kontrola pokazuje sztangi i wymaga świadomego potwierdzenia', (tester) async {
+    final api = _StockChecksApi();
+    await tester.pumpWidget(MaterialApp(home: WmmStockChecksScreen(api: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('Na stanie: ≈2 sztangi (6 m)'), findsOneWidget);
+    expect(find.text('Pilne'), findsOneWidget);
+    await tester.tap(find.text('Stan zgodny'));
+    await tester.pumpAndSettle();
+    expect(api.writes, isEmpty);
+    await tester.tap(find.text('Tak, stan zgodny'));
+    await tester.pumpAndSettle();
+    expect(api.writes.single, ['SR1', 'r1']);
+    expect(find.text('Zapisano kontrolę stanu.'), findsOneWidget);
+    expect(find.text('Stan zgodny'), findsNothing);
+  });
+
+  testWidgets('konflikt odświeża kontrolę i nie sugeruje zapisu', (tester) async {
+    final api = _StockChecksApi(stale: true);
+    await tester.pumpWidget(MaterialApp(home: WmmStockChecksScreen(api: api)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Stan zgodny'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tak, stan zgodny'));
+    await tester.pumpAndSettle();
+    expect(api.loads, 2);
+    expect(find.textContaining('Dane zmieniły się'), findsOneWidget);
+    expect(find.text('Zapisano kontrolę stanu.'), findsNothing);
+  });
+
   test('lista najpierw pokazuje sztangi, a metry w nawiasie', () {
     final item = <String, dynamic>{'stan': 165000, 'jednostka': 'mm', 'dlugosc': 6000};
     expect(wmmWarehouseStockLabel(item), '≈27,5 sztangi (165 m)');

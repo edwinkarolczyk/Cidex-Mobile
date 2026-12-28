@@ -49,6 +49,25 @@ WAREHOUSE_API_NEW = r'''  Future<List<Map<String, dynamic>>> warehouse() async {
     return _items(payload);
   }
 
+  Future<Map<String, dynamic>> warehouseChecks() =>
+      getJson('/api/v1/warehouse/checks');
+
+  Future<void> confirmWarehouseCheck(String id, String revision) async {
+    final path = '/api/v1/warehouse/${Uri.encodeComponent(id)}/confirm-check';
+    final identityPath = '$path#check';
+    final identity = jsonEncode({'revision': revision});
+    final requestId = await beginWriteRequest(identityPath, identity);
+    try {
+      await postJson(path, {'revision': revision, 'request_id': requestId});
+      await completeWriteRequest(identityPath, identity);
+    } on ApiException catch (error) {
+      if (error.statusCode == 409) {
+        await completeWriteRequest(identityPath, identity);
+      }
+      rethrow;
+    }
+  }
+
   Future<Map<String, dynamic>> adjustWarehouse(
     String id,
     double stock,
@@ -240,6 +259,241 @@ String wmmWarehouseNumber(num value) {
   return number.toStringAsFixed(3).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
 }
 
+bool wmmCanReviewStock(BuildContext context) {
+  final arguments = ModalRoute.of(context)?.settings.arguments;
+  final user = arguments is Map ? arguments['wmm_user'] : null;
+  return user is Map && user['role']?.toString().trim().toLowerCase() == 'brygadzista';
+}
+
+List<Map<String, dynamic>> wmmStockCheckRows(Map<String, dynamic> data) {
+  final raw = data['items'];
+  if (raw is! List) return [];
+  final rows = raw.whereType<Map>().map(Map<String, dynamic>.from).toList();
+  rows.sort((a, b) {
+    final priority = (b['priority'] == true ? 1 : 0) - (a['priority'] == true ? 1 : 0);
+    return priority != 0 ? priority : (a['nazwa'] ?? '').toString().compareTo((b['nazwa'] ?? '').toString());
+  });
+  return rows;
+}
+
+String wmmStockCheckDate(Object? value) {
+  final parsed = DateTime.tryParse(value?.toString() ?? '');
+  if (parsed == null) return 'brak danych';
+  final local = parsed.toLocal();
+  return '${local.day.toString().padLeft(2, '0')}.${local.month.toString().padLeft(2, '0')}.${local.year}';
+}
+
+class WmmStockChecksShortcut extends StatefulWidget {
+  const WmmStockChecksShortcut({super.key, required this.api});
+  final WmApi api;
+
+  @override
+  State<WmmStockChecksShortcut> createState() => _WmmStockChecksShortcutState();
+}
+
+class _WmmStockChecksShortcutState extends State<WmmStockChecksShortcut> {
+  late Future<Map<String, dynamic>> snapshot;
+
+  @override
+  void initState() {
+    super.initState();
+    snapshot = widget.api.warehouseChecks();
+  }
+
+  @override
+  void didUpdateWidget(covariant WmmStockChecksShortcut oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.api.baseUrl != oldWidget.api.baseUrl || widget.api.token != oldWidget.api.token) {
+      snapshot = widget.api.warehouseChecks();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
+    future: snapshot,
+    builder: (context, result) {
+      if (!result.hasData) return const SizedBox.shrink();
+      final rows = wmmStockCheckRows(result.data!);
+      if (rows.isEmpty) return const SizedBox.shrink();
+      final priority = rows.where((row) => row['priority'] == true).length;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Card(
+          child: ListTile(
+            dense: true,
+            leading: Icon(Icons.fact_check_outlined, color: priority > 0 ? kRed : kOrange),
+            title: Text('Kontrola stanu: ${rows.length}'),
+            subtitle: Text(priority > 0 ? 'Pilne: $priority' : 'Surowce do przeliczenia'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              await Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => WmmStockChecksScreen(api: widget.api),
+              ));
+              if (mounted) setState(() => snapshot = widget.api.warehouseChecks());
+            },
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class WmmStockChecksScreen extends StatefulWidget {
+  const WmmStockChecksScreen({super.key, required this.api});
+  final WmApi api;
+
+  @override
+  State<WmmStockChecksScreen> createState() => _WmmStockChecksScreenState();
+}
+
+class _WmmStockChecksScreenState extends State<WmmStockChecksScreen> {
+  List<Map<String, dynamic>> rows = [];
+  bool busy = true;
+  String notice = '';
+  int? days;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load({String message = ''}) async {
+    if (!mounted) return;
+    setState(() { busy = true; notice = message; });
+    try {
+      final result = await widget.api.warehouseChecks();
+      if (!mounted) return;
+      setState(() {
+        rows = wmmStockCheckRows(result);
+        days = (result['days'] as num?)?.toInt();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        rows = [];
+        days = null;
+        final unavailable = e is ApiException && (e.statusCode == 404 || e.statusCode == 405 || e.statusCode == 501);
+        notice = unavailable ? 'Ta wersja WM nie obsługuje przypomnień o kontroli.' : 'Nie udało się odczytać listy: $e';
+      });
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _confirm(Map<String, dynamic> row) async {
+    final id = wmmWarehouseItemId(row);
+    final revision = (row['revision'] ?? '').toString();
+    if (busy || id.isEmpty || revision.isEmpty) return;
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Potwierdź przeliczenie'),
+        content: Text('Czy stan faktyczny „${wmmWarehouseName(row)}” jest zgodny z WM: ${wmmWarehouseDisplayAmount(wmmWarehouseStock(row), wmmWarehouseUnit(row))}? Potwierdzenie nie zmienia ilości.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Anuluj')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Tak, stan zgodny')),
+        ],
+      ),
+    );
+    if (!mounted || result != true) return;
+    setState(() { busy = true; notice = ''; });
+    try {
+      await widget.api.confirmWarehouseCheck(id, revision);
+      await load(message: 'Zapisano kontrolę stanu.');
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.statusCode == 409) {
+        await load(message: 'Dane zmieniły się w WM. Sprawdź odświeżony stan przed ponownym potwierdzeniem.');
+      } else {
+        setState(() => notice = 'Nie potwierdzono zapisu. Odśwież listę i sprawdź stan. $e');
+      }
+    } catch (e) {
+      if (mounted) setState(() => notice = 'Nie potwierdzono zapisu. Odśwież listę i sprawdź stan.');
+    } finally {
+      if (mounted && busy) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _openItem(Map<String, dynamic> row) async {
+    if (busy) return;
+    setState(() { busy = true; notice = ''; });
+    try {
+      final id = wmmWarehouseItemId(row);
+      final current = await widget.api.warehouse();
+      if (!mounted) return;
+      for (final item in current) {
+        if (wmmWarehouseItemId(item) == id) {
+          await Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => WarehouseItemScreen(api: widget.api, initial: item, canCorrect: true),
+          ));
+          await load();
+          return;
+        }
+      }
+      await load(message: 'Surowca nie ma już w Magazynie WM.');
+    } catch (e) {
+      if (mounted) setState(() => notice = 'Nie otwarto kartoteki: $e');
+    } finally {
+      if (mounted && busy) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final priority = rows.where((row) => row['priority'] == true).length;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Kontrola stanu'),
+        actions: [IconButton(onPressed: busy ? null : () => load(), icon: const Icon(Icons.refresh), tooltip: 'Odśwież')],
+      ),
+      body: RefreshIndicator(
+        onRefresh: () async { if (!busy) await load(); },
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(14),
+          children: [
+            if (busy) const LinearProgressIndicator(),
+            if (notice.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(notice)),
+            if (days == 0) const Text('Przypomnienia są wyłączone w ustawieniach WM.'),
+            if (days != null && days! > 0)
+              Text('Do przeliczenia: ${rows.length} · Pilne: $priority · Próg: $days dni'),
+            for (final row in rows)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${wmmWarehouseItemId(row)} · ${wmmWarehouseName(row)}'
+                        '${(row['rozmiar'] ?? '').toString().isEmpty ? '' : " · ${row['rozmiar']}"}',
+                        style: const TextStyle(fontWeight: FontWeight.w900)),
+                      if (row['priority'] == true) const Text('Pilne', style: TextStyle(color: kRed)),
+                      Text('Na stanie: ${wmmWarehouseStockLabel(row)}'),
+                      Text('Ostatnia zmiana: ${wmmStockCheckDate(row['last_change'])}'),
+                      Text('Ostatnia kontrola: ${wmmStockCheckDate(row['last_verified'])}'),
+                      if (row['age_days'] is num) Text('Od zmiany lub kontroli: ${row['age_days']} dni'),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          FilledButton(
+                            onPressed: busy || (row['revision'] ?? '').toString().isEmpty ? null : () => _confirm(row),
+                            child: const Text('Stan zgodny'),
+                          ),
+                          OutlinedButton(onPressed: busy ? null : () => _openItem(row), child: const Text('Otwórz korektę')),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class WarehouseScreen extends StatefulWidget {
   const WarehouseScreen({super.key, required this.api, this.canCorrect = false});
 
@@ -322,6 +576,17 @@ class _WarehouseScreenState extends State<WarehouseScreen> {
       appBar: AppBar(
         title: const Text('Magazyn'),
         actions: [
+          if (widget.canCorrect)
+            IconButton(
+              tooltip: 'Kontrola stanu',
+              icon: const Icon(Icons.fact_check_outlined),
+              onPressed: () async {
+                await Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => WmmStockChecksScreen(api: widget.api),
+                ));
+                if (mounted) await load();
+              },
+            ),
           IconButton(onPressed: busy ? null : load, tooltip: 'Odśwież', icon: const Icon(Icons.refresh_rounded)),
         ],
       ),
@@ -1140,6 +1405,13 @@ def main() -> None:
     path = Path("lib/main.dart")
     source = path.read_text(encoding="utf-8")
 
+    source = replace_required(
+        source,
+        "              GridView.count(",
+        "              if (wmmCanReviewStock(context)) WmmStockChecksShortcut(api: api),\n"
+        "              GridView.count(",
+        "skrót kontroli stanu nad kafelkami",
+    )
     source = replace_required(source, OLD_HOME_TILE, NEW_HOME_TILE, "kafelek Magazyn")
     source = replace_required(source, WAREHOUSE_API_OLD, WAREHOUSE_API_NEW, "API przyjęcia Magazynu")
     if "class WarehouseScreen extends StatefulWidget" not in source:
