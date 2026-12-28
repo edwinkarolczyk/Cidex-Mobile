@@ -10,19 +10,33 @@ HELPERS = r'''
 bool wmmWarehouseUsesBars(Map<String, dynamic> item) =>
     wmmWarehouseIsMillimetres(wmmWarehouseUnit(item));
 
-double? wmmWarehouseBarsTotal(String countText, String lengthText) {
-  final count = double.tryParse(countText.trim().replaceAll(',', '.'));
-  final length = double.tryParse(lengthText.trim().replaceAll(',', '.'));
-  if (count == null || length == null || !count.isFinite || !length.isFinite || count <= 0 || length <= 0) return null;
-  if ((count - count.roundToDouble()).abs() > 0.000000001) return null;
-  return count.round() * length;
+// Like stocktaking, accept at most 1 km per bar. Never silently reinterpret m as mm.
+double? wmmWarehouseReceiptLengthMetres(String text, {required bool millimetres}) {
+  final raw = double.tryParse(text.trim().replaceAll(',', '.'));
+  if (raw == null || !raw.isFinite || raw <= 0) return null;
+  final metres = millimetres ? raw / 1000 : raw;
+  return metres >= 0.001 && metres <= 1000 ? metres : null;
 }
+
+double? wmmWarehouseBarsTotal(String countText, String lengthText, {bool millimetres = false}) {
+  final count = int.tryParse(countText.trim(), radix: 10);
+  final length = wmmWarehouseReceiptLengthMetres(lengthText, millimetres: millimetres);
+  if (count == null || count <= 0 || length == null) return null;
+  final total = count * length;
+  return total.isFinite ? total : null;
+}
+
 '''
 
 ASK_RECEIPT = r'''  Future<Map<String, String>?> _askReceipt() async {
     final qty = TextEditingController();
     final barCount = TextEditingController();
-    final barLength = TextEditingController();
+    final rawLength = item['dlugosc_sztangi_mm'] ?? item['dlugosc'] ?? item['długość'];
+    final catalogLength = wmmWarehouseReceiptLengthMetres(rawLength.toString(), millimetres: true);
+    final barLength = TextEditingController(
+      text: catalogLength == null ? '' : (catalogLength * 1000).round().toString(),
+    );
+    var lengthInMm = true;
     final document = TextEditingController();
     final supplier = TextEditingController();
     final note = TextEditingController();
@@ -30,165 +44,189 @@ ASK_RECEIPT = r'''  Future<Map<String, String>?> _askReceipt() async {
     final barMode = wmmWarehouseUsesBars(item);
     final result = await showDialog<Map<String, String>>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Row(
-          children: [
-            Expanded(child: Text('Przyjmij materiał')),
-            WmmHelpIcon(
-              text: 'Przyjęcie zwiększa wyłącznie stan istniejącego surowca. Dla materiału liczonego w mm podaj liczbę sztang i długość jednej w metrach.',
-            ),
-          ],
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Row(
             children: [
-              Text('${wmmWarehouseName(item)} • $id', style: const TextStyle(fontWeight: FontWeight.w900)),
-              const SizedBox(height: 4),
-              Text(
-                'Aktualny stan: ${wmmWarehouseDisplayAmount(wmmWarehouseStock(item), unit)}',
-                style: const TextStyle(color: kGreen, fontWeight: FontWeight.w800),
+              Expanded(child: Text('Przyjmij materiał')),
+              WmmHelpIcon(
+                text: 'Przyjęcie zwiększa wyłącznie stan istniejącego surowca. Podaj liczbę sztang i długość jednej. Sprawdź jednostkę obok pola i łączny metraż przed zapisem.',
               ),
-              const SizedBox(height: 16),
-              if (barMode) ...[
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${wmmWarehouseName(item)} • $id', style: const TextStyle(fontWeight: FontWeight.w900)),
+                const SizedBox(height: 4),
+                Text(
+                  'Aktualny stan: ${wmmWarehouseDisplayAmount(wmmWarehouseStock(item), unit)}',
+                  style: const TextStyle(color: kGreen, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 16),
+                if (barMode) ...[
+                  TextField(
+                    controller: barCount,
+                    onChanged: (_) => update(() {}),
+                    autofocus: true,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Liczba sztang',
+                      prefixIcon: Icon(Icons.view_stream_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: barLength,
+                          onChanged: (_) => update(() {}),
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: InputDecoration(
+                            labelText: 'Długość jednej sztangi',
+                            hintText: lengthInMm ? 'np. 6000' : 'np. 6',
+                            errorText: barLength.text.isNotEmpty &&
+                                    wmmWarehouseReceiptLengthMetres(barLength.text, millimetres: lengthInMm) == null
+                                ? (lengthInMm ? 'Sprawdź długość w mm' : 'Sprawdź metry: 6000 mm to 6 m')
+                                : null,
+                            errorMaxLines: 2,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      DropdownButton<bool>(
+                        value: lengthInMm,
+                        items: const [
+                          DropdownMenuItem(value: true, child: Text('mm')),
+                          DropdownMenuItem(value: false, child: Text('m')),
+                        ],
+                        onChanged: (selected) {
+                          if (selected == null || selected == lengthInMm) return;
+                          update(() {
+                            final metres = wmmWarehouseReceiptLengthMetres(barLength.text, millimetres: lengthInMm);
+                            lengthInMm = selected;
+                            barLength.text = metres == null ? '' :
+                                wmmWarehouseNumber(lengthInMm ? metres * 1000 : metres).replaceAll('.', ',');
+                          });
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (wmmWarehouseBarsTotal(barCount.text, barLength.text, millimetres: lengthInMm)
+                      case final double metres)
+                    Text(
+                      'Razem do przyjęcia: ${wmmWarehouseDisplayAmount(metres * 1000, 'mm')}',
+                      style: const TextStyle(color: kGreen, fontWeight: FontWeight.w800),
+                    ),
+                ] else ...[
+                  TextField(
+                    controller: qty,
+                    autofocus: true,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: InputDecoration(
+                      labelText: 'Ilość przyjęta',
+                      suffixText: unit.isEmpty ? null : unit,
+                      prefixIcon: const Icon(Icons.add_circle_outline_rounded),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
                 TextField(
-                  controller: barCount,
-                  autofocus: true,
-                  keyboardType: TextInputType.number,
+                  controller: supplier,
                   decoration: const InputDecoration(
-                    labelText: 'Liczba sztang',
-                    prefixIcon: Icon(Icons.view_stream_outlined),
+                    labelText: 'Dostawca (opcjonalnie)',
+                    prefixIcon: Icon(Icons.local_shipping_outlined),
                   ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
-                  controller: barLength,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  controller: document,
                   decoration: const InputDecoration(
-                    labelText: 'Długość sztangi',
-                    suffixText: 'm',
-                    prefixIcon: Icon(Icons.straighten_rounded),
+                    labelText: 'Numer dokumentu (opcjonalnie)',
+                    prefixIcon: Icon(Icons.description_outlined),
                   ),
                 ),
-                const SizedBox(height: 7),
-                const Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                const SizedBox(height: 10),
+                TextField(
+                  controller: note,
+                  minLines: 2,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    labelText: 'Komentarz (opcjonalnie)',
+                    prefixIcon: Icon(Icons.notes_rounded),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
                   children: [
-                    Icon(Icons.info_outline_rounded, size: 17, color: kMuted),
-                    SizedBox(width: 6),
+                    const Icon(Icons.lock_outline_rounded, size: 17, color: kMuted),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'WMM policzy łączny metraż. Do WM przekaże wynik w mm.',
-                        style: TextStyle(color: kMuted, fontSize: 12, height: 1.3),
+                        'Jednostka: ${unit.isEmpty ? 'z WM' : unit} — nie można jej tutaj zmienić.',
+                        style: const TextStyle(color: kMuted, fontSize: 12),
                       ),
                     ),
                   ],
                 ),
-              ] else ...[
-                TextField(
-                  controller: qty,
-                  autofocus: true,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: 'Ilość przyjęta',
-                    suffixText: unit.isEmpty ? null : unit,
-                    prefixIcon: const Icon(Icons.add_circle_outline_rounded),
-                  ),
-                ),
               ],
-              const SizedBox(height: 10),
-              TextField(
-                controller: supplier,
-                decoration: const InputDecoration(
-                  labelText: 'Dostawca (opcjonalnie)',
-                  prefixIcon: Icon(Icons.local_shipping_outlined),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: document,
-                decoration: const InputDecoration(
-                  labelText: 'Numer dokumentu (opcjonalnie)',
-                  prefixIcon: Icon(Icons.description_outlined),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: note,
-                minLines: 2,
-                maxLines: 4,
-                decoration: const InputDecoration(
-                  labelText: 'Komentarz (opcjonalnie)',
-                  prefixIcon: Icon(Icons.notes_rounded),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  const Icon(Icons.lock_outline_rounded, size: 17, color: kMuted),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'Jednostka: ${unit.isEmpty ? 'z WM' : unit} — nie można jej tutaj zmienić.',
-                      style: const TextStyle(color: kMuted, fontSize: 12),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Anuluj')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: kOrange),
-            onPressed: () {
-              if (barMode) {
-                final totalMetres = wmmWarehouseBarsTotal(barCount.text, barLength.text);
-                final total = totalMetres == null ? null : totalMetres * 1000;
-                final count = double.tryParse(barCount.text.trim().replaceAll(',', '.'));
-                final length = double.tryParse(barLength.text.trim().replaceAll(',', '.'));
-                if (count == null || !count.isFinite || count <= 0 || (count - count.roundToDouble()).abs() > 0.000000001) {
-                  ScaffoldMessenger.of(dialogContext).showSnackBar(
-                    const SnackBar(content: Text('Liczba sztang musi być dodatnią liczbą całkowitą.')),
-                  );
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Anuluj')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: kOrange),
+              onPressed: () {
+                if (barMode) {
+                  final count = int.tryParse(barCount.text.trim(), radix: 10);
+                  final length = wmmWarehouseReceiptLengthMetres(barLength.text, millimetres: lengthInMm);
+                  final totalMetres = wmmWarehouseBarsTotal(barCount.text, barLength.text, millimetres: lengthInMm);
+                  final total = totalMetres == null ? null : totalMetres * 1000;
+                  if (count == null || count <= 0) {
+                    ScaffoldMessenger.of(dialogContext).showSnackBar(
+                      const SnackBar(content: Text('Liczba sztang musi być dodatnią liczbą całkowitą.')),
+                    );
+                    return;
+                  }
+                  if (length == null || total == null || !total.isFinite) {
+                    ScaffoldMessenger.of(dialogContext).showSnackBar(
+                      const SnackBar(content: Text('Sprawdź długość i jednostkę: 6000 mm to 6 m.')),
+                    );
+                    return;
+                  }
+                  Navigator.pop(dialogContext, {
+                    'qty': total.toString(),
+                    'bar_count': count.toString(),
+                    'bar_length': length.toString(),
+                    'document': document.text.trim(),
+                    'supplier': supplier.text.trim(),
+                    'note': note.text.trim(),
+                  });
                   return;
                 }
-                if (length == null || !length.isFinite || length <= 0 || total == null || !total.isFinite) {
+
+                final parsed = double.tryParse(qty.text.trim().replaceAll(',', '.'));
+                if (parsed == null || parsed <= 0) {
                   ScaffoldMessenger.of(dialogContext).showSnackBar(
-                    const SnackBar(content: Text('Podaj długość sztangi większą od zera.')),
+                    const SnackBar(content: Text('Podaj ilość większą od zera.')),
                   );
                   return;
                 }
                 Navigator.pop(dialogContext, {
-                  'qty': total.toString(),
-                  'bar_count': count.round().toString(),
-                  'bar_length': length.toString(),
+                  'qty': qty.text.trim(),
                   'document': document.text.trim(),
                   'supplier': supplier.text.trim(),
                   'note': note.text.trim(),
                 });
-                return;
-              }
-
-              final parsed = double.tryParse(qty.text.trim().replaceAll(',', '.'));
-              if (parsed == null || parsed <= 0) {
-                ScaffoldMessenger.of(dialogContext).showSnackBar(
-                  const SnackBar(content: Text('Podaj ilość większą od zera.')),
-                );
-                return;
-              }
-              Navigator.pop(dialogContext, {
-                'qty': qty.text.trim(),
-                'document': document.text.trim(),
-                'supplier': supplier.text.trim(),
-                'note': note.text.trim(),
-              });
-            },
-            child: const Text('DALEJ', style: TextStyle(fontWeight: FontWeight.w900)),
-          ),
-        ],
+              },
+              child: const Text('DALEJ', style: TextStyle(fontWeight: FontWeight.w900)),
+            ),
+          ],
+        ),
       ),
     );
     qty.dispose();
@@ -249,7 +287,7 @@ RECEIVE = r'''  Future<void> receive() async {
       if (!mounted) return;
       setState(() => item = Map<String, dynamic>.from(updated));
       final receiptText = barCount.isNotEmpty && barLength != null
-          ? '$barCount sztang × ${wmmWarehouseNumber(barLength).replaceAll('.', ',')} m = +${wmmWarehouseDisplayAmount(qty, unit)}.'
+          ? '$barCount szt. × ${wmmWarehouseNumber(barLength).replaceAll('.', ',')} m = +${wmmWarehouseDisplayAmount(qty, unit)}.'
           : 'Przyjęto +${wmmWarehouseDisplayAmount(qty, unit)}.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -347,10 +385,14 @@ def main() -> None:
   test('WMM 0.5.17 liczy dostawę sztang tak samo jak WM', () {
     expect(wmmWarehouseUsesBars({'jednostka': 'mm'}), isTrue);
     expect(wmmWarehouseUsesBars({'jednostka': 'szt'}), isFalse);
-    expect(wmmWarehouseBarsTotal('10', '6000'), 60000);
-    expect(wmmWarehouseBarsTotal('2', '1234.5'), 2469);
-    expect(wmmWarehouseBarsTotal('2.5', '6000'), isNull);
-    expect(wmmWarehouseBarsTotal('0', '6000'), isNull);
+    expect(wmmWarehouseBarsTotal('1', '6000', millimetres: true), 6);
+    expect(wmmWarehouseBarsTotal('1', '6'), 6);
+    expect(wmmWarehouseBarsTotal('1', '6000'), isNull);
+    expect(wmmWarehouseBarsTotal('10', '6000', millimetres: true), 60);
+    expect(wmmWarehouseBarsTotal('2', '1,234'), 2.468);
+    expect(wmmWarehouseBarsTotal('2.5', '6'), isNull);
+    expect(wmmWarehouseBarsTotal('0', '6'), isNull);
+    expect(wmmWarehouseBarsTotal('1', 'NaN'), isNull);
   });
 '''
         text = text[:closing] + extra + text[closing:]
